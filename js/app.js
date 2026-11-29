@@ -509,13 +509,11 @@
   // Main map
   // ------------------------------------------------------------------
 
-  const TILE_URL = 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
-  const TILE_ATTR = '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors';
   const finePointer = window.matchMedia('(hover: hover) and (pointer: fine)').matches;
 
   const map = L.map('map', { zoomControl: false, worldCopyJump: true, tap: false })
     .setView([20, 0], 2);
-  L.tileLayer(TILE_URL, { maxZoom: 19, attribution: TILE_ATTR }).addTo(map);
+  PhotoMapBasemaps.attach(map, 'bottomleft'); // Map / Satellite toggle
   if (finePointer) L.control.zoom({ position: 'bottomright' }).addTo(map);
   map.attributionControl.setPrefix('<a href="https://leafletjs.com">Leaflet</a>');
   ['mousedown', 'touchstart', 'wheel'].forEach(ev =>
@@ -661,7 +659,7 @@
       scrollWheelZoom: false, doubleClickZoom: false, boxZoom: false, keyboard: false, tap: false,
     });
     vmap.attributionControl.setPrefix(false);
-    L.tileLayer(TILE_URL, { maxZoom: 19, attribution: TILE_ATTR }).addTo(vmap);
+    PhotoMapBasemaps.attach(vmap, 'topleft');
     vmarker = L.marker([0, 0], { icon: pinIcon(false), interactive: false }).addTo(vmap);
   }
 

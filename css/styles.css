@@ -853,3 +853,31 @@ body.intro-open #modes { display: none; }
   .intro-title { opacity: 1; transform: none; }
   .intro-rule { transform: none; }
 }
+
+/* ---------- Map / Satellite toggle ---------- */
+
+.basemap-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 12px 8px 10px;
+  border: 0;
+  border-radius: 999px;
+  background: rgba(250, 252, 248, 0.94);
+  color: #18202a;
+  font: 600 13px/1.2 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  box-shadow: 0 3px 12px rgba(0, 0, 0, 0.28);
+  cursor: pointer;
+}
+.basemap-btn::before {
+  content: "";
+  width: 18px;
+  height: 18px;
+  border-radius: 5px;
+  border: 1.5px solid rgba(0, 0, 0, 0.25);
+  background: linear-gradient(135deg, #e8e4d8 0 40%, #b9d7a8 40% 60%, #a8cbe6 60%);
+}
+.basemap-btn.to-satellite::before {
+  background: linear-gradient(135deg, #3d5a2e 0 35%, #6b7d4a 35% 55%, #2e4a63 55%);
+}
+.leaflet-control.basemap-btn { margin: 10px; }
