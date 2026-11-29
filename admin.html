@@ -9,8 +9,8 @@
 
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
         integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="">
-  <link rel="stylesheet" href="css/styles.css?v=11">
-  <link rel="stylesheet" href="css/admin.css?v=11">
+  <link rel="stylesheet" href="css/styles.css?v=12">
+  <link rel="stylesheet" href="css/admin.css?v=12">
 </head>
 <body class="admin">
 
@@ -49,6 +49,7 @@
       </div>
     </header>
 
+    <p class="a-tip">Tip: press and hold a photo, then drag across others to select them all (on a computer, click and drag, or shift-click). Each day has a <b>Select day</b> button.</p>
     <div id="a-grid"></div>
     <p id="a-empty" hidden>No photos match.</p>
   </div>
@@ -57,7 +58,10 @@
   <div id="bar" hidden>
     <div class="bar-top">
       <strong id="sel-count"></strong>
-      <button type="button" id="clear-sel" class="a-text-btn">Clear</button>
+      <span class="bar-links">
+        <button type="button" id="same-place" class="a-text-btn">+ Same place</button>
+        <button type="button" id="clear-sel" class="a-text-btn">Clear</button>
+      </span>
     </div>
     <div class="bar-actions">
       <button type="button" id="edit-loc" class="a-primary">Edit location</button>
@@ -135,8 +139,8 @@
 
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
           integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
-  <script src="js/basemaps.js?v=11"></script>
-  <script src="js/config.js?v=11"></script>
-  <script src="js/admin.js?v=11"></script>
+  <script src="js/basemaps.js?v=12"></script>
+  <script src="js/config.js?v=12"></script>
+  <script src="js/admin.js?v=12"></script>
 </body>
 </html>
