@@ -3,6 +3,7 @@
  *
  * Lists the photos in one Drive folder per trip and returns them as JSON for
  * the static Leaflet site. Setup steps are in the repository README.
+ * Settings (TRIPS, ADMIN_PASSWORD, ...) are in the Config file.
  *
  * Requirements
  *   - Services panel: add "Drive API", version v3.
@@ -15,49 +16,6 @@
  *
  * Admin (admin.html) sends POST requests with ADMIN_PASSWORD; see doPost.
  */
-
-// ---------------------------------------------------------------------------
-// Configuration. Edit these in the Apps Script editor.
-// ---------------------------------------------------------------------------
-
-/**
- * One entry per trip. The slug is the part of the link you send to family
- * (https://<you>.github.io/<repo>/?trip=<slug>), so make it hard to guess:
- * add a few random characters, e.g. "kyoto-2026-x8k2".
- *
- *   folderId  the ID at the end of the Drive folder URL
- *   title     optional, defaults to the folder name
- *   passcode  optional; if set, visitors must type it once (case-insensitive)
- *
- * Folder IDs live only here, never in the public GitHub repository, and the
- * site can only ask for slugs listed here.
- */
-const TRIPS = {
-  'kyoto-2026-CHANGE-ME': {
-    folderId: 'PASTE_YOUR_FOLDER_ID_HERE',
-    title: '',
-    passcode: '',
-  },
-};
-
-/**
- * Photos taken inside these circles get no pin and no place name, so the map
- * never shows where you live. Example:
- *   { lat: 1.3521, lng: 103.8198, radiusM: 500 }
- */
-const PRIVACY_ZONES = [];
-
-/**
- * Password for the admin page (admin.html), where you can hide photos and
- * edit locations. Leave empty to switch the admin page off.
- */
-const ADMIN_PASSWORD = '';
-
-/** How long a built trip stays cached before Drive is listed again. */
-const CACHE_SECONDS = 10 * 60;
-
-/** Time a web request may spend on new place-name lookups before replying. */
-const WEB_GEOCODE_BUDGET_MS = 20 * 1000;
 
 // ---------------------------------------------------------------------------
 // Web endpoint
@@ -109,6 +67,7 @@ function normalizeKey_(s) {
 /**
  * Body (JSON sent as text/plain): { password, action, trip, ... }
  *   action "trips"   list the trips
+ *   action "search"  { query, bias: {s, w, n, e} } find a place by name
  *   action "list"    every photo in a trip, hidden ones included
  *   action "update"  { ids: [...], hide: true|false,
  *                      place: { mode: "keep"|"set"|"clear", value },
@@ -129,6 +88,10 @@ function doPost(e) {
           return { slug: slug, title: TRIPS[slug].title || '' };
         }),
       });
+    }
+
+    if (req.action === 'search') {
+      return json_(searchPlaces_(req.query, req.bias));
     }
 
     const slug = String(req.trip || '');
@@ -196,6 +159,30 @@ function applyUpdates_(slug, req) {
 
   CacheService.getScriptCache().remove(cacheKey_(slug));
   return result;
+}
+
+/**
+ * Finds places by name with the Google geocoder, like typing into Google Maps.
+ * bias: optional box {s, w, n, e} that favours results near the trip.
+ */
+function searchPlaces_(query, bias) {
+  const q = String(query || '').trim().slice(0, 200);
+  if (q.length < 2) return { results: [] };
+  let g = Maps.newGeocoder().setLanguage('en');
+  const box = bias ? [bias.s, bias.w, bias.n, bias.e] : [];
+  if (box.length === 4 && box.every(function (x) { return typeof x === 'number' && isFinite(x); })) {
+    g = g.setBounds(bias.s, bias.w, bias.n, bias.e);
+  }
+  const res = g.geocode(q);
+  if (res.status === 'ZERO_RESULTS') return { results: [] };
+  if (res.status !== 'OK') return { error: 'search_failed', message: String(res.status) };
+  return {
+    results: (res.results || []).slice(0, 5).map(function (r) {
+      const loc = (r.geometry && r.geometry.location) || {};
+      const address = r.formatted_address || '';
+      return { name: address.split(',')[0], address: address, lat: loc.lat, lng: loc.lng };
+    }).filter(function (r) { return typeof r.lat === 'number' && typeof r.lng === 'number'; }),
+  };
 }
 
 function cleanPlace_(s) {

@@ -578,6 +578,10 @@
     const places = Array.from(new Set(sel.map(p => p.place)));
     $('#place-input').value = places.length === 1 ? (places[0] || '') : '';
     $('#coords-input').value = '';
+    searchToken++;
+    searchResults = [];
+    renderPlaceResults();
+    placeStatus('');
     $('.sheet-error').hidden = true;
     $('#sheet').hidden = false;
     syncSheet();
@@ -615,6 +619,88 @@
       setPick(c.lat, c.lng, true);
       pickMap.setView([c.lat, c.lng], Math.max(pickMap.getZoom(), 15));
     }
+  });
+
+  // ------------------------------------------------------------------
+  // Place search: typing a name finds it (Google geocoder via the script)
+  // and drops the pin on the best match, like Google Maps.
+  // ------------------------------------------------------------------
+
+  let searchTimer = null;
+  let searchToken = 0;
+  let searchResults = [];
+
+  function placeStatus(text) {
+    const el = $('#place-status');
+    el.textContent = text || '';
+    el.hidden = !text;
+  }
+
+  /** Favour results near this trip's photos. */
+  function tripBias() {
+    const pts = state.data.photos.filter(p => p.lat != null);
+    if (!pts.length) return null;
+    const lats = pts.map(p => p.lat);
+    const lngs = pts.map(p => p.lng);
+    const pad = 0.5;
+    return {
+      s: Math.max(-90, Math.min.apply(null, lats) - pad),
+      w: Math.max(-180, Math.min.apply(null, lngs) - pad),
+      n: Math.min(90, Math.max.apply(null, lats) + pad),
+      e: Math.min(180, Math.max.apply(null, lngs) + pad),
+    };
+  }
+
+  function usePlaceResult(i) {
+    const r = searchResults[i];
+    if (!r) return;
+    const pinSet = $('input[name="pin"][value="set"]');
+    if (!pinSet.checked) { pinSet.checked = true; syncSheet(); }
+    setPick(r.lat, r.lng);
+    pickMap.setView([r.lat, r.lng], 16);
+    setTimeout(() => pickMap.invalidateSize(), 60);
+    $$('.place-result').forEach((b, j) => b.classList.toggle('is-on', j === i));
+    placeStatus('Pinned: ' + r.address + '. Not right? Tap another match below, or tap the map.');
+  }
+
+  function renderPlaceResults() {
+    $('#place-results').innerHTML = searchResults.length < 2 ? '' :
+      '<p class="place-also">Matches (tap to choose)</p>' +
+      searchResults.map((r, i) =>
+        '<button type="button" class="place-result" data-i="' + i + '"><strong>' + esc(r.name) +
+        '</strong><span>' + esc(r.address) + '</span></button>').join('');
+  }
+
+  async function searchPlace() {
+    const q = $('#place-input').value.trim();
+    const token = ++searchToken;
+    if (q.length < 3) { searchResults = []; renderPlaceResults(); placeStatus(''); return; }
+    placeStatus('Searching for “' + q + '”…');
+    try {
+      const r = await api('search', { query: q, bias: tripBias() });
+      if (token !== searchToken) return; // a newer search is running
+      searchResults = r.results || [];
+      renderPlaceResults();
+      if (searchResults.length) usePlaceResult(0);
+      else placeStatus('No match found. Try adding the city, e.g. “' + q + ', Kyoto”, or tap the map to place the pin.');
+    } catch (e) {
+      if (token !== searchToken) return;
+      placeStatus(e.code === 'bad_action'
+        ? 'Place search needs the latest Apps Script. Update the App file and deploy a new version.'
+        : 'Search failed: ' + e.message);
+    }
+  }
+
+  $('#place-input').addEventListener('input', () => {
+    clearTimeout(searchTimer);
+    searchTimer = setTimeout(searchPlace, 700);
+  });
+  $('#place-input').addEventListener('keydown', e => {
+    if (e.key === 'Enter') { e.preventDefault(); clearTimeout(searchTimer); searchPlace(); }
+  });
+  $('#place-results').addEventListener('click', e => {
+    const b = e.target.closest('.place-result');
+    if (b) usePlaceResult(+b.dataset.i);
   });
 
   function closeSheet() { $('#sheet').hidden = true; }
@@ -666,6 +752,17 @@
     }
     if (action === 'trips') return { trips: [{ slug: 'demo', title: demoData.trip.title }] };
     if (action === 'list') return JSON.parse(JSON.stringify(demoData));
+    if (action === 'search') {
+      const q = String(extra.query || '').toLowerCase();
+      const places = [
+        { name: 'Hōshakuzan Kōzen-ji', address: 'Hōshakuzan Kōzen-ji, Kurashiki, Okayama, Japan', lat: 34.5960, lng: 133.7720 },
+        { name: 'Kōzen-ji', address: 'Kōzen-ji, Sendai, Miyagi, Japan', lat: 38.2580, lng: 140.8650 },
+        { name: 'Kiyomizu-dera', address: 'Kiyomizu-dera, Higashiyama Ward, Kyoto, Japan', lat: 34.9949, lng: 135.7850 },
+      ];
+      const norm = t => t.toLowerCase().normalize('NFD').replace(/[^a-z ]/g, '');
+      const words = norm(q).split(' ').filter(w => w.length >= 4);
+      return { results: places.filter(p => words.some(w => norm(p.address).replace(/ /g, '').indexOf(w) !== -1)) };
+    }
     if (action === 'update') {
       extra.ids.forEach(id => {
         const p = demoData.photos.find(x => x.id === id);

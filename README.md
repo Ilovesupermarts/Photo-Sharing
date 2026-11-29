@@ -22,9 +22,15 @@ Preview the site with sample data: open `index.html?demo=1`.
 
 ## 2. Apps Script
 
-1. Open your script at <https://script.google.com> and replace its code with
-   [`apps-script/Code.gs`](apps-script/Code.gs).
-2. Edit `TRIPS` at the top:
+1. Open your script at <https://script.google.com>. It uses two files:
+   - **Config**: your settings, from [`apps-script/Config.gs`](apps-script/Config.gs).
+     Set it up once.
+   - **App**: the code, from [`apps-script/App.gs`](apps-script/App.gs). To update
+     later, delete App and add it again with the new code.
+
+   Make sure no other script file (such as an old `Code.gs`) is left in the
+   project, or the settings will clash.
+2. Edit `TRIPS` in Config:
    ```js
    const TRIPS = {
      'kyoto-2026-x8k2': { folderId: '1Q_5s…', title: 'Kyoto Holiday', passcode: '' },
@@ -127,9 +133,12 @@ see them at once, run `clearTripCache` in the script editor.
   pin (tap the map or paste coordinates), or go back to the automatic
   name / the photo's own GPS. Changes are written into each photo's Drive
   Description using the formats above, so captions are kept.
+- **Find a place by name**: type e.g. "Hoshakuzan Kozenji Temple" and the
+  pin drops on the Google match, with alternatives to tap.
+- Tap a photo to see it full screen (swipe between photos, tap to zoom).
 - Filter by day, and by visible / hidden / no location.
 
-Setup: in the Apps Script set `ADMIN_PASSWORD = 'your-password'`, save, and
+Setup: in the Config file set `ADMIN_PASSWORD = 'your-password'`, save, and
 deploy a new version. Then open `https://<user>.github.io/<repo>/admin.html`.
 The password is checked by the script; it is never stored in this repository.
 Preview without a backend: `admin.html?demo=1`.
