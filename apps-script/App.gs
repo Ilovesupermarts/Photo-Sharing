@@ -3,6 +3,7 @@
  *
  * Lists the photos in one Drive folder per trip and returns them as JSON for
  * the static Leaflet site. Setup steps are in the repository README.
+ * Settings (TRIPS, ADMIN_PASSWORD, ...) are in the Config file.
  *
  * Requirements
  *   - Services panel: add "Drive API", version v3.
@@ -12,44 +13,9 @@
  *
  * Request:  GET <exec URL>?trip=<slug>[&key=<passcode>][&refresh=1]
  * Response: { trip: {...}, photos: [...] }  or  { error: "<code>" }
- */
-
-// ---------------------------------------------------------------------------
-// Configuration. Edit these in the Apps Script editor.
-// ---------------------------------------------------------------------------
-
-/**
- * One entry per trip. The slug is the part of the link you send to family
- * (https://<you>.github.io/<repo>/?trip=<slug>), so make it hard to guess:
- * add a few random characters, e.g. "kyoto-2026-x8k2".
  *
- *   folderId  the ID at the end of the Drive folder URL
- *   title     optional, defaults to the folder name
- *   passcode  optional; if set, visitors must type it once (case-insensitive)
- *
- * Folder IDs live only here, never in the public GitHub repository, and the
- * site can only ask for slugs listed here.
+ * Admin (admin.html) sends POST requests with ADMIN_PASSWORD; see doPost.
  */
-const TRIPS = {
-  'kyoto-2026-CHANGE-ME': {
-    folderId: 'PASTE_YOUR_FOLDER_ID_HERE',
-    title: '',
-    passcode: '',
-  },
-};
-
-/**
- * Photos taken inside these circles get no pin and no place name, so the map
- * never shows where you live. Example:
- *   { lat: 1.3521, lng: 103.8198, radiusM: 500 }
- */
-const PRIVACY_ZONES = [];
-
-/** How long a built trip stays cached before Drive is listed again. */
-const CACHE_SECONDS = 10 * 60;
-
-/** Time a web request may spend on new place-name lookups before replying. */
-const WEB_GEOCODE_BUDGET_MS = 20 * 1000;
 
 // ---------------------------------------------------------------------------
 // Web endpoint
@@ -95,6 +61,152 @@ function normalizeKey_(s) {
 }
 
 // ---------------------------------------------------------------------------
+// Admin endpoint (POST, used by admin.html)
+// ---------------------------------------------------------------------------
+
+/**
+ * Body (JSON sent as text/plain): { password, action, trip, ... }
+ *   action "trips"   list the trips
+ *   action "search"  { query, bias: {s, w, n, e} } find a place by name
+ *   action "list"    every photo in a trip, hidden ones included
+ *   action "update"  { ids: [...], hide: true|false,
+ *                      place: { mode: "keep"|"set"|"clear", value },
+ *                      pin:   { mode: "keep"|"set"|"clear", lat, lng } }
+ */
+function doPost(e) {
+  try {
+    if (!ADMIN_PASSWORD) return json_({ error: 'admin_disabled' });
+    const req = JSON.parse((e && e.postData && e.postData.contents) || '{}');
+    if (String(req.password || '') !== ADMIN_PASSWORD) {
+      Utilities.sleep(1500); // slows down password guessing
+      return json_({ error: 'bad_password' });
+    }
+
+    if (req.action === 'trips') {
+      return json_({
+        trips: Object.keys(TRIPS).map(function (slug) {
+          return { slug: slug, title: TRIPS[slug].title || '' };
+        }),
+      });
+    }
+
+    if (req.action === 'search') {
+      return json_(searchPlaces_(req.query, req.bias));
+    }
+
+    const slug = String(req.trip || '');
+    if (!Object.prototype.hasOwnProperty.call(TRIPS, slug)) return json_({ error: 'not_found' });
+
+    if (req.action === 'list') {
+      return json_(buildManifest_(slug, WEB_GEOCODE_BUDGET_MS, true).manifest);
+    }
+    if (req.action === 'update') {
+      return json_(applyUpdates_(slug, req));
+    }
+    return json_({ error: 'bad_action' });
+  } catch (err) {
+    console.error(err && err.stack ? err.stack : err);
+    return json_({ error: 'server_error', message: String((err && err.message) || err) });
+  }
+}
+
+/** Writes admin changes into each photo's Drive Description and app data. */
+function applyUpdates_(slug, req) {
+  const trip = TRIPS[slug];
+  const ids = Array.isArray(req.ids) ? req.ids.slice(0, 500) : [];
+  const place = req.place || { mode: 'keep' };
+  const pin = req.pin || { mode: 'keep' };
+
+  let newLat = null;
+  let newLng = null;
+  if (pin.mode === 'set') {
+    newLat = Number(pin.lat);
+    newLng = Number(pin.lng);
+    if (!isFinite(newLat) || !isFinite(newLng) || Math.abs(newLat) > 90 || Math.abs(newLng) > 180) {
+      return { error: 'bad_coordinates' };
+    }
+  }
+
+  const result = { updated: 0, failed: [] };
+  ids.forEach(function (id) {
+    try {
+      const f = Drive.Files.get(String(id), { fields: 'id, parents, description', supportsAllDrives: true });
+      if (!f.parents || f.parents.indexOf(trip.folderId) === -1) {
+        throw new Error('This photo is not in the trip folder');
+      }
+
+      const changes = {};
+      if (req.hide === true || req.hide === false) {
+        changes.appProperties = { pmHidden: req.hide ? '1' : '0' };
+      }
+
+      if (place.mode !== 'keep' || pin.mode !== 'keep') {
+        const d = parseDescription_(f.description);
+        if (place.mode === 'set') d.place = cleanPlace_(place.value);
+        if (place.mode === 'clear') d.place = '';
+        if (pin.mode === 'set') { d.lat = newLat; d.lng = newLng; }
+        if (pin.mode === 'clear') { d.lat = null; d.lng = null; }
+        const text = formatDescription_(d);
+        if (text !== String(f.description || '').trim()) changes.description = text;
+      }
+
+      if (Object.keys(changes).length) Drive.Files.update(changes, f.id);
+      result.updated++;
+    } catch (err) {
+      result.failed.push({ id: String(id), error: String((err && err.message) || err) });
+    }
+  });
+
+  CacheService.getScriptCache().remove(cacheKey_(slug));
+  return result;
+}
+
+/**
+ * Finds places by name with the Google geocoder, like typing into Google Maps.
+ * bias: optional box {s, w, n, e} that favours results near the trip.
+ */
+function searchPlaces_(query, bias) {
+  const q = String(query || '').trim().slice(0, 200);
+  if (q.length < 2) return { results: [] };
+  let g = Maps.newGeocoder().setLanguage('en');
+  const box = bias ? [bias.s, bias.w, bias.n, bias.e] : [];
+  if (box.length === 4 && box.every(function (x) { return typeof x === 'number' && isFinite(x); })) {
+    g = g.setBounds(bias.s, bias.w, bias.n, bias.e);
+  }
+  const res = g.geocode(q);
+  if (res.status === 'ZERO_RESULTS') return { results: [] };
+  if (res.status !== 'OK') return { error: 'search_failed', message: String(res.status) };
+  return {
+    results: (res.results || []).slice(0, 5).map(function (r) {
+      const loc = (r.geometry && r.geometry.location) || {};
+      const address = r.formatted_address || '';
+      return { name: address.split(',')[0], address: address, lat: loc.lat, lng: loc.lng };
+    }).filter(function (r) { return typeof r.lat === 'number' && typeof r.lng === 'number'; }),
+  };
+}
+
+function cleanPlace_(s) {
+  return String(s || '').split('|').join('/').trim().slice(0, 150);
+}
+
+/** The reverse of parseDescription_. */
+function formatDescription_(d) {
+  const round = function (x) { return Math.round(x * 1e6) / 1e6; };
+  const coords = d.lat !== null ? '@' + round(d.lat) + ', ' + round(d.lng) : '';
+  const place = d.place || '';
+  const caption = d.caption || '';
+  if (coords) {
+    if (!place && !caption) return coords;
+    if (!caption) return coords + ' | ' + place;
+    return coords + ' | ' + place + ' | ' + caption;
+  }
+  if (place) return caption ? place + ' | ' + caption : place + ' |';
+  // A caption that would be misread as a place or a coordinate gets a leading "|".
+  if (caption.indexOf('|') !== -1 || parseCoords_(caption)) return '| ' + caption;
+  return caption;
+}
+
+// ---------------------------------------------------------------------------
 // Manifest building and caching
 // ---------------------------------------------------------------------------
 
@@ -128,8 +240,9 @@ function getManifest_(slug, opts) {
 /**
  * Lists the folder and turns each image into a photo record.
  * budgetMs: time allowed for new geocoding; null means unlimited.
+ * forAdmin: include hidden photos and the raw location details.
  */
-function buildManifest_(slug, budgetMs) {
+function buildManifest_(slug, budgetMs, forAdmin) {
   const trip = TRIPS[slug];
   const started = Date.now();
 
@@ -141,7 +254,9 @@ function buildManifest_(slug, budgetMs) {
   const newGeo = {};
   let complete = true;
 
-  const photos = files.map(function (f) {
+  const visible = forAdmin ? files : files.filter(function (f) { return !isHidden_(f); });
+
+  const photos = visible.map(function (f) {
     const meta = f.imageMediaMetadata || {};
     const desc = parseDescription_(f.description);
 
@@ -183,7 +298,7 @@ function buildManifest_(slug, budgetMs) {
       const t = w; w = h; h = t;
     }
 
-    return {
+    const photo = {
       id: f.id,
       name: f.name,
       w: w,
@@ -197,6 +312,14 @@ function buildManifest_(slug, budgetMs) {
       region: auto ? auto.f : '',
       caption: desc.caption,
     };
+    if (forAdmin) {
+      photo.hidden = isHidden_(f);
+      photo.typedPlace = desc.place;
+      photo.autoPlace = auto ? auto.s : '';
+      photo.exifLat = isValidLocation_(meta.location) ? meta.location.latitude : null;
+      photo.exifLng = isValidLocation_(meta.location) ? meta.location.longitude : null;
+    }
+    return photo;
   });
 
   if (Object.keys(newGeo).length) props.setProperties(newGeo); // merges
@@ -225,7 +348,7 @@ function listImages_(folderId) {
   do {
     const params = {
       q: "'" + folderId + "' in parents and mimeType contains 'image/' and trashed = false",
-      fields: 'nextPageToken, files(id, name, description, imageMediaMetadata(time, location, width, height, rotation))',
+      fields: 'nextPageToken, files(id, name, description, appProperties, imageMediaMetadata(time, location, width, height, rotation))',
       pageSize: 1000,
       supportsAllDrives: true,
       includeItemsFromAllDrives: true,
@@ -330,6 +453,10 @@ function isNumber_(x) {
 // Location helpers
 // ---------------------------------------------------------------------------
 
+function isHidden_(f) {
+  return !!(f.appProperties && f.appProperties.pmHidden === '1');
+}
+
 function isValidLocation_(loc) {
   return !!loc &&
     typeof loc.latitude === 'number' &&
@@ -418,12 +545,12 @@ function normalizeExifDate_(exifTime) {
   // EXIF format: "2026:11:15 16:42:03"
   const s = String(exifTime || '');
   if (s.length < 19) return null;
-  const y = s.substr(0, 4);
-  const mo = s.substr(5, 2);
-  const d = s.substr(8, 2);
-  const hh = s.substr(11, 2);
-  const mi = s.substr(14, 2);
-  const ss = s.substr(17, 2);
+  const y = s.slice(0, 4);
+  const mo = s.slice(5, 7);
+  const d = s.slice(8, 10);
+  const hh = s.slice(11, 13);
+  const mi = s.slice(14, 16);
+  const ss = s.slice(17, 19);
   const ok = [y, mo, d, hh, mi, ss].every(isDigits_);
   if (!ok || y === '0000') return null;
   return y + '-' + mo + '-' + d + 'T' + hh + ':' + mi + ':' + ss;
@@ -451,7 +578,7 @@ function writeCache_(slug, str, ttl) {
   const n = Math.max(1, Math.ceil(str.length / CACHE_CHUNK_CHARS));
   const entries = {};
   for (let i = 0; i < n; i++) {
-    entries[base + '_' + i] = str.substr(i * CACHE_CHUNK_CHARS, CACHE_CHUNK_CHARS);
+    entries[base + '_' + i] = str.slice(i * CACHE_CHUNK_CHARS, (i + 1) * CACHE_CHUNK_CHARS);
   }
   entries[base] = String(n);
   try {

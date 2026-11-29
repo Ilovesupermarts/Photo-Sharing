@@ -94,6 +94,7 @@
   const fmtShortDay = fmt({ day: 'numeric', month: 'short' });
   const fmtFull = fmt({ day: 'numeric', month: 'short', year: 'numeric' });
   const fmtTime = fmt({ hour: 'numeric', minute: '2-digit' });
+  const fmtMonth = fmt({ month: 'short' });
 
   function dayNumber(date) {
     const a = parseLocal(state.trip && state.trip.start);
@@ -175,13 +176,30 @@
       if (key) url.searchParams.set('key', key);
       const ctrl = new AbortController();
       const timer = setTimeout(() => ctrl.abort(), 90000);
-      const res = await fetch(url.toString(), { signal: ctrl.signal, cache: 'no-store' });
-      clearTimeout(timer);
-      data = await res.json();
+      let res;
+      try {
+        res = await fetch(url.toString(), { signal: ctrl.signal, cache: 'no-store' });
+      } finally {
+        clearTimeout(timer);
+      }
+      const text = await res.text();
+      try {
+        data = JSON.parse(text);
+      } catch (e) {
+        throw new Error(describeBadResponse(res.status, text));
+      }
+      if (!data.error && (!data.trip || !Array.isArray(data.photos))) {
+        throw new Error('The Apps Script is still running the old code. In Apps Script: Deploy → Manage deployments → Edit → Version: New version → Deploy.');
+      }
     } catch (err) {
       console.error(err);
       if (state.trip) return; // keep showing the cached copy
-      screen.show('Couldn’t load the photos', 'Check your internet connection and try again.', { retry: true });
+      let msg = err && err.message ? err.message : String(err);
+      if (err && err.name === 'AbortError') msg = 'The Apps Script took too long to answer.';
+      else if (err instanceof TypeError) {
+        msg = 'The browser couldn’t read the Apps Script reply. Usually the deployment’s “Who has access” must be set to “Anyone” (not “Anyone with a Google account”), or apiUrl in js/config.js is wrong.';
+      }
+      screen.show('Couldn’t load the photos', msg, { retry: true });
       return;
     }
 
@@ -210,6 +228,22 @@
     if (data.trip && data.trip.complete === false && !opts.retried) {
       setTimeout(() => load({ silent: true, retried: true }), 25000);
     }
+  }
+
+  /** Explains a reply that wasn't JSON (usually a Google sign-in or error page). */
+  function describeBadResponse(status, text) {
+    const t = String(text || '');
+    if (/accounts\.google\.com|ServiceLogin|Sign in/i.test(t)) {
+      return 'Google asked for a sign-in. Set the deployment’s “Who has access” to “Anyone” and deploy a new version.';
+    }
+    if (/Authorization is required|authori[sz]ation/i.test(t)) {
+      return 'The script needs permission again. Run warmUp once in the Apps Script editor, approve, then deploy a new version.';
+    }
+    if (/Script function not found/i.test(t)) {
+      return 'The deployment has no doGet. Deploy a new version of the updated script.';
+    }
+    const snippet = t.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 160);
+    return 'The Apps Script replied with an error (HTTP ' + status + '): ' + (snippet || 'empty reply');
   }
 
   function loadScript(src) {
@@ -267,31 +301,42 @@
     $('.trip-sub').textContent = [t.count + ' photos', range].filter(Boolean).join(' · ');
   }
 
+  function ordinal(n) {
+    const sfx = ['th', 'st', 'nd', 'rd'];
+    const v = n % 100;
+    return n + (sfx[(v - 20) % 10] || sfx[v] || sfx[0]);
+  }
+
+  /** "Day 1 – 19th Nov 2026" */
+  function dayLabel(date) {
+    const d = parseLocal(date);
+    if (!d) return 'Date unknown';
+    return 'Day ' + dayNumber(date) + ' – ' + ordinal(d.getUTCDate()) + ' ' +
+      fmtMonth.format(d) + ' ' + d.getUTCFullYear();
+  }
+
   function renderDays() {
     const dates = Array.from(new Set(state.photos.map(p => p.date).filter(Boolean))).sort();
     const html = dates.length < 2 ? '' :
-      '<button type="button" class="pill" data-day="all">All</button>' +
-      dates.map(d => {
-        const n = dayNumber(d);
-        return '<button type="button" class="pill" data-day="' + esc(d) + '">Day ' + n +
-          '<small>' + esc(fmtShortDay.format(parseLocal(d))) + '</small></button>';
-      }).join('');
+      '<label class="day-pick"><span class="sr-only">Choose a day</span><select class="day-select">' +
+      '<option value="all">All days</option>' +
+      dates.map(d => '<option value="' + esc(d) + '">' + esc(dayLabel(d)) + '</option>').join('') +
+      '</select></label>';
     $$('.days').forEach(el => { el.innerHTML = html; });
     updateDayPills();
   }
 
   function updateDayPills() {
-    $$('.pill').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.day === state.day)));
+    $$('.day-select').forEach(sel => { sel.value = state.day; });
   }
 
-  document.addEventListener('click', e => {
-    const pill = e.target.closest('.pill');
-    if (!pill) return;
-    state.day = pill.dataset.day;
+  document.addEventListener('change', e => {
+    const sel = e.target.closest('.day-select');
+    if (!sel) return;
+    state.day = sel.value;
     updateDayPills();
     filter();
     $('#gallery-pane').scrollTop = 0;
-    pill.scrollIntoView({ inline: 'nearest', block: 'nearest' });
   });
 
   function filter() {

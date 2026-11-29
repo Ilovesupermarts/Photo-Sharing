@@ -3,7 +3,7 @@
 // links you send to family.
 window.PHOTO_MAP_CONFIG = {
   // Your Apps Script web app URL (Deploy > Manage deployments > Web app URL).
-  apiUrl: 'https://script.google.com/macros/s/AKfycbzjVUChFwK9xAg95q9V6TRq9DDaPDwkD8OfGJHDpTzPAOLWBqxcEHFa6sXd02kwpmyL/exec',
+  apiUrl: 'https://script.google.com/macros/s/AKfycbwUCV-YuQMfRkG8qmwspK7VlL28vb23nVv8lIJuywqguPL0kzd_8bXxkA5BweqUX3II/exec',
 
   // Trip to open when the link has no ?trip=. Leave empty to require one.
   defaultTrip: '',
