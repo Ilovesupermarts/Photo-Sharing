@@ -175,13 +175,30 @@
       if (key) url.searchParams.set('key', key);
       const ctrl = new AbortController();
       const timer = setTimeout(() => ctrl.abort(), 90000);
-      const res = await fetch(url.toString(), { signal: ctrl.signal, cache: 'no-store' });
-      clearTimeout(timer);
-      data = await res.json();
+      let res;
+      try {
+        res = await fetch(url.toString(), { signal: ctrl.signal, cache: 'no-store' });
+      } finally {
+        clearTimeout(timer);
+      }
+      const text = await res.text();
+      try {
+        data = JSON.parse(text);
+      } catch (e) {
+        throw new Error(describeBadResponse(res.status, text));
+      }
+      if (!data.error && (!data.trip || !Array.isArray(data.photos))) {
+        throw new Error('The Apps Script is still running the old code. In Apps Script: Deploy → Manage deployments → Edit → Version: New version → Deploy.');
+      }
     } catch (err) {
       console.error(err);
       if (state.trip) return; // keep showing the cached copy
-      screen.show('Couldn’t load the photos', 'Check your internet connection and try again.', { retry: true });
+      let msg = err && err.message ? err.message : String(err);
+      if (err && err.name === 'AbortError') msg = 'The Apps Script took too long to answer.';
+      else if (err instanceof TypeError) {
+        msg = 'The browser couldn’t read the Apps Script reply. Usually the deployment’s “Who has access” must be set to “Anyone” (not “Anyone with a Google account”), or apiUrl in js/config.js is wrong.';
+      }
+      screen.show('Couldn’t load the photos', msg, { retry: true });
       return;
     }
 
@@ -210,6 +227,22 @@
     if (data.trip && data.trip.complete === false && !opts.retried) {
       setTimeout(() => load({ silent: true, retried: true }), 25000);
     }
+  }
+
+  /** Explains a reply that wasn't JSON (usually a Google sign-in or error page). */
+  function describeBadResponse(status, text) {
+    const t = String(text || '');
+    if (/accounts\.google\.com|ServiceLogin|Sign in/i.test(t)) {
+      return 'Google asked for a sign-in. Set the deployment’s “Who has access” to “Anyone” and deploy a new version.';
+    }
+    if (/Authorization is required|authori[sz]ation/i.test(t)) {
+      return 'The script needs permission again. Run warmUp once in the Apps Script editor, approve, then deploy a new version.';
+    }
+    if (/Script function not found/i.test(t)) {
+      return 'The deployment has no doGet. Deploy a new version of the updated script.';
+    }
+    const snippet = t.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 160);
+    return 'The Apps Script replied with an error (HTTP ' + status + '): ' + (snippet || 'empty reply');
   }
 
   function loadScript(src) {
