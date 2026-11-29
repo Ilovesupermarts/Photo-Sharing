@@ -116,3 +116,20 @@ see them at once, run `clearTripCache` in the script editor.
   was set to another time zone, their photos will sort slightly out of order.
 - The privacy model is "secret link". Anyone who has the link (and the
   passcode, if set) can see the trip.
+
+## Admin page
+
+`admin.html` lets you, from your phone:
+
+- **Hide / Unhide** photos. Hidden photos disappear from the family site but
+  stay in Drive (stored as app data on the file, so nothing is deleted).
+- **Edit location** of one or many photos at once: set a place name, move the
+  pin (tap the map or paste coordinates), or go back to the automatic
+  name / the photo's own GPS. Changes are written into each photo's Drive
+  Description using the formats above, so captions are kept.
+- Filter by day, and by visible / hidden / no location.
+
+Setup: in the Apps Script set `ADMIN_PASSWORD = 'your-password'`, save, and
+deploy a new version. Then open `https://<user>.github.io/<repo>/admin.html`.
+The password is checked by the script; it is never stored in this repository.
+Preview without a backend: `admin.html?demo=1`.

@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0e1319">
+  <meta name="robots" content="noindex, nofollow">
+  <title>Photo Admin</title>
+
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
+        integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="">
+  <link rel="stylesheet" href="css/styles.css?v=4">
+  <link rel="stylesheet" href="css/admin.css?v=4">
+</head>
+<body class="admin">
+
+  <!-- Sign in -->
+  <main id="login" class="a-login">
+    <form class="a-card">
+      <h1>Photo admin</h1>
+      <p>Hide photos from the family site and fix their locations.</p>
+      <label for="pw">Admin password</label>
+      <input id="pw" type="password" autocomplete="current-password" required>
+      <label class="a-check"><input id="remember" type="checkbox"> Remember on this device</label>
+      <button type="submit" class="a-primary">Sign in</button>
+      <p class="a-error" hidden></p>
+    </form>
+  </main>
+
+  <!-- Main -->
+  <div id="main" hidden>
+    <header class="a-head">
+      <div class="a-row">
+        <select id="trip-select" class="a-select" aria-label="Trip"></select>
+        <a id="site-link" class="a-link" target="_blank" rel="noopener">Open site</a>
+      </div>
+      <div class="a-row">
+        <select id="day-select" class="a-select" aria-label="Day"></select>
+        <select id="show-select" class="a-select" aria-label="Show">
+          <option value="all">All photos</option>
+          <option value="visible">On the site</option>
+          <option value="hidden">Hidden</option>
+          <option value="nopin">No location</option>
+        </select>
+      </div>
+      <div class="a-row a-row-small">
+        <span id="summary"></span>
+        <button type="button" id="select-all" class="a-text-btn">Select all</button>
+      </div>
+    </header>
+
+    <div id="a-grid"></div>
+    <p id="a-empty" hidden>No photos match.</p>
+  </div>
+
+  <!-- Selection bar -->
+  <div id="bar" hidden>
+    <div class="bar-top">
+      <strong id="sel-count"></strong>
+      <button type="button" id="clear-sel" class="a-text-btn">Clear</button>
+    </div>
+    <div class="bar-actions">
+      <button type="button" id="edit-loc" class="a-primary">Edit location</button>
+      <button type="button" id="hide" class="a-secondary">Hide</button>
+      <button type="button" id="unhide" class="a-secondary">Unhide</button>
+    </div>
+  </div>
+
+  <!-- Edit location sheet -->
+  <div id="sheet" role="dialog" aria-modal="true" aria-labelledby="sheet-title" hidden>
+    <div class="sheet-card">
+      <h2 id="sheet-title">Edit location</h2>
+
+      <fieldset>
+        <legend>Place name</legend>
+        <label class="a-radio"><input type="radio" name="place" value="keep" checked> Keep as is</label>
+        <label class="a-radio"><input type="radio" name="place" value="set"> Set to</label>
+        <input id="place-input" type="text" maxlength="150" placeholder="e.g. Kiyomizu-dera, Kyoto" disabled>
+        <label class="a-radio"><input type="radio" name="place" value="clear"> Automatic (remove typed name)</label>
+      </fieldset>
+
+      <fieldset>
+        <legend>Map pin</legend>
+        <label class="a-radio"><input type="radio" name="pin" value="keep" checked> Keep as is</label>
+        <label class="a-radio"><input type="radio" name="pin" value="set"> Move pin: tap the map or paste coordinates</label>
+        <div id="pin-box" class="pin-box is-off">
+          <input id="coords-input" type="text" inputmode="decimal" placeholder="35.0116, 135.7681" autocomplete="off">
+          <div id="pick-map"></div>
+        </div>
+        <label class="a-radio"><input type="radio" name="pin" value="clear"> Use the photo's own GPS (remove typed pin)</label>
+      </fieldset>
+
+      <p class="a-error sheet-error" hidden></p>
+      <div class="sheet-actions">
+        <button type="button" id="sheet-cancel" class="a-secondary">Cancel</button>
+        <button type="button" id="sheet-save" class="a-primary">Save</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="busy" hidden><div class="spinner"></div><p id="busy-text">Working…</p></div>
+  <div id="toast" role="status" aria-live="polite" hidden></div>
+
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
+          integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
+  <script src="js/config.js?v=4"></script>
+  <script src="js/admin.js?v=4"></script>
+</body>
+</html>

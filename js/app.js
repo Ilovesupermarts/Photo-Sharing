@@ -94,6 +94,7 @@
   const fmtShortDay = fmt({ day: 'numeric', month: 'short' });
   const fmtFull = fmt({ day: 'numeric', month: 'short', year: 'numeric' });
   const fmtTime = fmt({ hour: 'numeric', minute: '2-digit' });
+  const fmtMonth = fmt({ month: 'short' });
 
   function dayNumber(date) {
     const a = parseLocal(state.trip && state.trip.start);
@@ -300,31 +301,42 @@
     $('.trip-sub').textContent = [t.count + ' photos', range].filter(Boolean).join(' · ');
   }
 
+  function ordinal(n) {
+    const sfx = ['th', 'st', 'nd', 'rd'];
+    const v = n % 100;
+    return n + (sfx[(v - 20) % 10] || sfx[v] || sfx[0]);
+  }
+
+  /** "Day 1 – 19th Nov 2026" */
+  function dayLabel(date) {
+    const d = parseLocal(date);
+    if (!d) return 'Date unknown';
+    return 'Day ' + dayNumber(date) + ' – ' + ordinal(d.getUTCDate()) + ' ' +
+      fmtMonth.format(d) + ' ' + d.getUTCFullYear();
+  }
+
   function renderDays() {
     const dates = Array.from(new Set(state.photos.map(p => p.date).filter(Boolean))).sort();
     const html = dates.length < 2 ? '' :
-      '<button type="button" class="pill" data-day="all">All</button>' +
-      dates.map(d => {
-        const n = dayNumber(d);
-        return '<button type="button" class="pill" data-day="' + esc(d) + '">Day ' + n +
-          '<small>' + esc(fmtShortDay.format(parseLocal(d))) + '</small></button>';
-      }).join('');
+      '<label class="day-pick"><span class="sr-only">Choose a day</span><select class="day-select">' +
+      '<option value="all">All days</option>' +
+      dates.map(d => '<option value="' + esc(d) + '">' + esc(dayLabel(d)) + '</option>').join('') +
+      '</select></label>';
     $$('.days').forEach(el => { el.innerHTML = html; });
     updateDayPills();
   }
 
   function updateDayPills() {
-    $$('.pill').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.day === state.day)));
+    $$('.day-select').forEach(sel => { sel.value = state.day; });
   }
 
-  document.addEventListener('click', e => {
-    const pill = e.target.closest('.pill');
-    if (!pill) return;
-    state.day = pill.dataset.day;
+  document.addEventListener('change', e => {
+    const sel = e.target.closest('.day-select');
+    if (!sel) return;
+    state.day = sel.value;
     updateDayPills();
     filter();
     $('#gallery-pane').scrollTop = 0;
-    pill.scrollIntoView({ inline: 'nearest', block: 'nearest' });
   });
 
   function filter() {
