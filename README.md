@@ -166,6 +166,10 @@ single photo always skip it.
 
 - **Hide / Unhide** photos. Hidden photos disappear from the family site but
   stay in Drive (stored as app data on the file, so nothing is deleted).
+- **Delete** hidden photos: choose *Hidden* in the Show menu, select photos and
+  tap Delete. They move to the Google Drive bin (restorable for 30 days). Only
+  photos that are already hidden can be deleted, and in My Drive only the
+  file's owner can move it to the bin.
 - **Edit location** of one or many photos at once: set a place name, move the
   pin (tap the map or paste coordinates), or go back to the automatic
   name / the photo's own GPS. Changes are written into each photo's Drive
