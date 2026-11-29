@@ -300,13 +300,30 @@ function parseDescription_(raw) {
 }
 
 function parseCoords_(s) {
-  const m = String(s).match(/^@\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)$/) ||
-            String(s).match(/^(-?\d+\.\d+)\s*,\s*(-?\d+\.\d+)$/);
-  if (!m) return null;
-  const lat = parseFloat(m[1]);
-  const lng = parseFloat(m[2]);
+  let t = String(s).trim();
+  const typed = t.charAt(0) === '@';
+  if (typed) t = t.slice(1).trim();
+  const bits = t.split(',');
+  if (bits.length !== 2) return null;
+  const a = bits[0].trim();
+  const b = bits[1].trim();
+  if (!isNumber_(a) || !isNumber_(b)) return null;
+  // Without "@", only accept decimals like a pasted Google Maps coordinate.
+  if (!typed && (a.indexOf('.') === -1 || b.indexOf('.') === -1)) return null;
+  const lat = parseFloat(a);
+  const lng = parseFloat(b);
   if (Math.abs(lat) > 90 || Math.abs(lng) > 180) return null;
   return { lat: lat, lng: lng };
+}
+
+function isNumber_(x) {
+  if (!x) return false;
+  for (let i = 0; i < x.length; i++) {
+    const ch = x.charAt(i);
+    const digit = ch >= '0' && ch <= '9';
+    if (!digit && ch !== '.' && !(ch === '-' && i === 0)) return false;
+  }
+  return !isNaN(parseFloat(x));
 }
 
 // ---------------------------------------------------------------------------
@@ -398,10 +415,27 @@ function labelsFromResults_(results) {
 }
 
 function normalizeExifDate_(exifTime) {
-  if (!exifTime) return null;
-  const m = String(exifTime).match(/^(\d{4})[:\-](\d{2})[:\-](\d{2})[ T](\d{2}):(\d{2}):(\d{2})/);
-  if (!m || m[1] === '0000') return null;
-  return m[1] + '-' + m[2] + '-' + m[3] + 'T' + m[4] + ':' + m[5] + ':' + m[6];
+  // EXIF format: "2026:11:15 16:42:03"
+  const s = String(exifTime || '');
+  if (s.length < 19) return null;
+  const y = s.substr(0, 4);
+  const mo = s.substr(5, 2);
+  const d = s.substr(8, 2);
+  const hh = s.substr(11, 2);
+  const mi = s.substr(14, 2);
+  const ss = s.substr(17, 2);
+  const ok = [y, mo, d, hh, mi, ss].every(isDigits_);
+  if (!ok || y === '0000') return null;
+  return y + '-' + mo + '-' + d + 'T' + hh + ':' + mi + ':' + ss;
+}
+
+function isDigits_(x) {
+  if (!x) return false;
+  for (let i = 0; i < x.length; i++) {
+    const ch = x.charAt(i);
+    if (ch < '0' || ch > '9') return false;
+  }
+  return true;
 }
 
 // ---------------------------------------------------------------------------
