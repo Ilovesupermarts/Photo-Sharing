@@ -267,7 +267,8 @@
     state.photos = data.photos || [];
 
     const days = new Set(state.photos.map(p => p.date).filter(Boolean));
-    if (state.day !== 'all' && !days.has(state.day)) state.day = 'all';
+    if (state.day !== 'all' && state.day !== 'none' && !days.has(state.day)) state.day = 'all';
+    if (state.day === 'none' && state.photos.every(p => p.date)) state.day = 'all';
 
     renderTripInfo();
     renderDays();
@@ -317,10 +318,13 @@
 
   function renderDays() {
     const dates = Array.from(new Set(state.photos.map(p => p.date).filter(Boolean))).sort();
-    const html = dates.length < 2 ? '' :
+    const undated = state.photos.filter(p => !p.date).length;
+    // Always shown, so it's clear when photos have no capture date.
+    const html = !state.photos.length ? '' :
       '<label class="day-pick"><span class="sr-only">Choose a day</span><select class="day-select">' +
       '<option value="all">All days</option>' +
       dates.map(d => '<option value="' + esc(d) + '">' + esc(dayLabel(d)) + '</option>').join('') +
+      (undated ? '<option value="none">Date unknown (' + undated + ')</option>' : '') +
       '</select></label>';
     $$('.days').forEach(el => { el.innerHTML = html; });
     updateDayPills();
@@ -340,7 +344,9 @@
   });
 
   function filter() {
-    state.list = state.day === 'all' ? state.photos.slice() : state.photos.filter(p => p.date === state.day);
+    state.list = state.day === 'all' ? state.photos.slice()
+      : state.day === 'none' ? state.photos.filter(p => !p.date)
+      : state.photos.filter(p => p.date === state.day);
     renderGrid();
     renderFilmstrip();
     renderMap(true);
