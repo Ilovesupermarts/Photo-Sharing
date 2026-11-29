@@ -347,3 +347,21 @@ body.a-dragging { user-select: none; -webkit-user-select: none; cursor: grabbing
 @media (min-width: 900px) { .a-tip { max-width: 1100px; margin: 0 auto; } }
 .bar-links { display: flex; gap: 14px; }
 .a-text-btn:disabled { opacity: 0.4; cursor: default; }
+
+/* Background saving */
+#savebar { display: grid; gap: 5px; font-size: 13px; color: var(--accent-soft); }
+#savebar[hidden] { display: none; }
+.sb-track { height: 4px; border-radius: 2px; background: rgba(255, 255, 255, 0.1); overflow: hidden; }
+.sb-fill {
+  height: 100%;
+  width: 0;
+  border-radius: 2px;
+  background: var(--accent);
+  transition: width 0.4s ease;
+  background-image: linear-gradient(90deg, rgba(255,255,255,0) 0, rgba(255,255,255,0.35) 50%, rgba(255,255,255,0) 100%);
+  background-size: 200% 100%;
+  animation: sb-shine 1.2s linear infinite;
+}
+@keyframes sb-shine { from { background-position: 200% 0; } to { background-position: -200% 0; } }
+.a-badge.b-saving { background: var(--accent); animation: sb-pulse 1.2s ease-in-out infinite; }
+@keyframes sb-pulse { 50% { opacity: 0.55; } }

@@ -234,6 +234,7 @@
       if (p.hidden) badges.push('<span class="a-badge b-hidden">Hidden</span>');
       if (p.lat == null) badges.push('<span class="a-badge b-nopin">No pin</span>');
       else if (p.gps === 'manual') badges.push('<span class="a-badge b-typed">Typed pin</span>');
+      if (save.pending.has(p.id)) badges.push('<span class="a-badge b-saving">Saving…</span>');
       b.innerHTML = '<img alt="" loading="lazy" decoding="async" draggable="false">' +
         '<span class="a-mark"></span>' +
         '<span class="a-badges">' + badges.join('') + '</span>' +
@@ -521,11 +522,9 @@
     if (!confirm('Give ' + n + (n === 1 ? ' photo' : ' photos') + ' with no pin the location of “' + name + '”?')) return;
     const changes = { pin: { mode: 'set', lat: src.lat, lng: src.lng }, place: { mode: 'keep' } };
     if (src.typedPlace) changes.place = { mode: 'set', value: src.typedPlace };
-    if (await update(changes, 'Pin copied to', targets.map(p => p.id))) {
-      state.selected.clear();
-      anchorId = null;
-      syncSelection();
-    }
+    state.selected.clear();
+    anchorId = null;
+    update(changes, 'Pin copied to', targets.map(p => p.id));
   });
 
   function selectedPhotos() {
@@ -547,25 +546,119 @@
   // Hide / unhide
   // ------------------------------------------------------------------
 
-  /** Saves changes for the selection, or for onlyIds (keeping the selection). */
-  async function update(changes, doneText, onlyIds) {
-    const ids = onlyIds || Array.from(state.selected);
-    busy(true, 'Saving ' + ids.length + (ids.length === 1 ? ' photo…' : ' photos…'));
-    try {
-      const r = await api('update', Object.assign({ ids: ids }, changes));
-      const failed = (r.failed || []).length;
-      if (!onlyIds) state.selected.clear();
-      await loadTrip(state.trip, true);
-      toast(failed ? doneText + ' ' + r.updated + '. ' + failed + ' failed: ' + r.failed[0].error
-                   : doneText + ' ' + r.updated + (r.updated === 1 ? ' photo.' : ' photos.'));
-      return true;
-    } catch (e) {
-      toast(e.message);
-      return false;
-    } finally {
-      busy(false);
+  // ------------------------------------------------------------------
+  // Saving runs in the background. A change shows on the photos at once
+  // and the selection clears, so you can carry on selecting; the photos are
+  // sent to the script in small batches, one batch at a time, with a
+  // progress bar in the header. When everything is saved the trip is
+  // reloaded quietly, so place names looked up from new pins appear.
+  // ------------------------------------------------------------------
+
+  const BATCH = 10;
+  const save = { queue: [], running: false, total: 0, done: 0, failed: [], pending: new Set(), texts: [] };
+
+  /** Shows the change on the photo straight away (the reload confirms it). */
+  function applyLocal(p, changes) {
+    if (changes.hide === true || changes.hide === false) p.hidden = changes.hide;
+    const place = changes.place || {};
+    if (place.mode === 'set') { p.place = place.value; p.typedPlace = place.value; }
+    if (place.mode === 'clear') { p.typedPlace = ''; p.place = p.autoPlace || ''; }
+    const pin = changes.pin || {};
+    if (pin.mode === 'set') { p.lat = pin.lat; p.lng = pin.lng; p.gps = 'manual'; }
+    if (pin.mode === 'clear' && p.gps === 'manual') {
+      p.lat = p.exifLat != null ? p.exifLat : null;
+      p.lng = p.exifLng != null ? p.exifLng : null;
+      p.gps = p.lat != null ? 'exif' : null;
     }
   }
+
+  /** Queues changes for the selection, or for onlyIds (keeping the selection). */
+  function update(changes, doneText, onlyIds) {
+    const ids = onlyIds || Array.from(state.selected);
+    if (!ids.length) return false;
+    const byId = new Map(state.data.photos.map(p => [p.id, p]));
+    ids.forEach(id => { const p = byId.get(id); if (p) applyLocal(p, changes); save.pending.add(id); });
+    if (!onlyIds) { state.selected.clear(); anchorId = null; }
+    for (let i = 0; i < ids.length; i += BATCH) {
+      save.queue.push({ trip: state.trip, ids: ids.slice(i, i + BATCH), changes: changes });
+    }
+    save.total += ids.length;
+    save.texts.push({ text: doneText, n: ids.length });
+    render();
+    renderSaveBar();
+    runQueue();
+    return true;
+  }
+
+  async function runQueue() {
+    if (save.running) return;
+    save.running = true;
+    while (save.queue.length) {
+      const job = save.queue[0];
+      try {
+        const r = await api('update', Object.assign({ trip: job.trip, ids: job.ids }, job.changes));
+        (r.failed || []).forEach(f => save.failed.push(f));
+      } catch (e) {
+        job.ids.forEach(id => save.failed.push({ id: id, error: e.message }));
+      }
+      save.queue.shift();
+      save.done += job.ids.length;
+      renderSaveBar();
+    }
+    save.running = false;
+    finishSaving();
+  }
+
+  async function finishSaving() {
+    const failed = save.failed;
+    const texts = save.texts;
+    const saved = save.total - failed.length;
+    Object.assign(save, { total: 0, done: 0, failed: [], texts: [] });
+
+    let msg;
+    if (failed.length) {
+      msg = 'Saved ' + saved + ', ' + failed.length + (failed.length === 1 ? ' photo' : ' photos') +
+        ' failed: ' + failed[0].error;
+    } else if (texts.length === 1) {
+      msg = texts[0].text + ' ' + texts[0].n + (texts[0].n === 1 ? ' photo.' : ' photos.');
+    } else {
+      msg = 'Saved ' + saved + (saved === 1 ? ' photo.' : ' photos.');
+    }
+
+    // Reload quietly; skip it if more changes were queued in the meantime.
+    try {
+      const data = await api('list');
+      if (!save.running && !save.queue.length && data && data.photos && state.data &&
+          data.trip && state.data.trip && data.trip.slug === state.data.trip.slug) {
+        state.data = data;
+        renderDays();
+      }
+    } catch (e) { /* keep what's on screen */ }
+    if (!save.running && !save.queue.length) save.pending.clear();
+    render();
+    renderSaveBar();
+    if (pv.open) {
+      const id = (pv.list[pv.i] || {}).id;
+      pv.list = shown();
+      const i = pv.list.findIndex(x => x.id === id);
+      if (i >= 0) { pv.i = i; showPreview(); }
+    }
+    toast(msg);
+  }
+
+  function renderSaveBar() {
+    const busyNow = save.total > 0;
+    $('#savebar').hidden = !busyNow;
+    if (!busyNow) return;
+    const pct = save.total ? Math.max(4, Math.round(save.done / save.total * 100)) : 0;
+    $('#savebar .sb-fill').style.width = pct + '%';
+    $('#savebar .sb-text').textContent = 'Saving… ' + save.done + ' of ' + save.total + ' done';
+  }
+
+  // Warn before leaving while changes are still being sent.
+  window.addEventListener('beforeunload', e => {
+    if (save.total > 0) { e.preventDefault(); e.returnValue = ''; }
+  });
 
   $('#hide').addEventListener('click', () => update({ hide: true }, 'Hidden'));
   $('#unhide').addEventListener('click', () => update({ hide: false }, 'Back on the site:'));
@@ -773,7 +866,7 @@
   $('.pv-hide').addEventListener('click', async () => {
     const p = pv.list[pv.i];
     if (!p) return;
-    const ok = await update({ hide: !p.hidden }, p.hidden ? 'Back on the site:' : 'Hidden', [p.id]);
+    const ok = update({ hide: !p.hidden }, p.hidden ? 'Back on the site:' : 'Hidden', [p.id]);
     if (!ok || !pv.open) return;
     // Reload the list; if the photo dropped out of the current filter, show the next one.
     pv.list = shown();
@@ -985,7 +1078,7 @@
     if (placeMode === 'keep' && pinMode === 'keep') { closeSheet(); return; }
 
     closeSheet();
-    await update(changes, 'Updated');
+    update(changes, 'Updated');
   });
 
   // ------------------------------------------------------------------
@@ -1019,6 +1112,7 @@
       return { results: places.filter(p => words.some(w => norm(p.address).replace(/ /g, '').indexOf(w) !== -1)) };
     }
     if (action === 'update') {
+      await new Promise(r => setTimeout(r, 700)); // feel like the real script
       extra.ids.forEach(id => {
         const p = demoData.photos.find(x => x.id === id);
         if (!p) return;
