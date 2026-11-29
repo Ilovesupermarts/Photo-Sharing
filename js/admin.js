@@ -20,7 +20,7 @@
     trip: null,     // slug
     data: null,     // { trip, photos }
     day: 'all',
-    show: 'all',
+    show: 'visible', // hidden photos only appear when filtered for
     selected: new Set(),
   };
 
@@ -204,8 +204,8 @@
       if (state.day !== 'all' && p.date !== state.day) return false;
       if (state.show === 'visible') return !p.hidden;
       if (state.show === 'hidden') return p.hidden;
-      if (state.show === 'nopin') return p.lat == null;
-      return true;
+      if (state.show === 'nopin') return !p.hidden && p.lat == null;
+      return true; // 'all', including hidden
     });
   }
 
