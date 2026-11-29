@@ -9,8 +9,8 @@
 
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
         integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="">
-  <link rel="stylesheet" href="css/styles.css?v=4">
-  <link rel="stylesheet" href="css/admin.css?v=4">
+  <link rel="stylesheet" href="css/styles.css?v=5">
+  <link rel="stylesheet" href="css/admin.css?v=5">
 </head>
 <body class="admin">
 
@@ -98,12 +98,42 @@
     </div>
   </div>
 
+  <!-- Full-screen preview -->
+  <div id="preview" role="dialog" aria-modal="true" aria-label="Photo preview" hidden>
+    <div class="pv-top">
+      <span class="chip chip-dark pv-count"></span>
+      <button type="button" class="chip chip-dark pv-close" aria-label="Close">Close ✕</button>
+    </div>
+    <div class="pv-stage">
+      <img class="pv-img" alt="">
+    </div>
+    <button type="button" class="v-nav pv-prev" aria-label="Previous photo">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15.4 5 8.4 12l7 7-1.4 1.4L5.6 12 14 3.6z"/></svg>
+    </button>
+    <button type="button" class="v-nav pv-next" aria-label="Next photo">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m8.6 19 7-7-7-7L10 3.6 18.4 12 10 20.4z"/></svg>
+    </button>
+    <div class="pv-info">
+      <div class="pv-head">
+        <strong class="pv-place"></strong>
+        <span class="pv-date"></span>
+      </div>
+      <p class="pv-meta"></p>
+      <p class="pv-caption"></p>
+      <p class="pv-hint">Tap the photo to zoom · swipe to move between photos</p>
+      <div class="pv-actions">
+        <button type="button" class="a-secondary pv-select">Select</button>
+        <button type="button" class="a-primary pv-hide">Hide from site</button>
+      </div>
+    </div>
+  </div>
+
   <div id="busy" hidden><div class="spinner"></div><p id="busy-text">Working…</p></div>
   <div id="toast" role="status" aria-live="polite" hidden></div>
 
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
           integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
-  <script src="js/config.js?v=4"></script>
-  <script src="js/admin.js?v=4"></script>
+  <script src="js/config.js?v=5"></script>
+  <script src="js/admin.js?v=5"></script>
 </body>
 </html>

@@ -240,17 +240,30 @@
     renderBar();
   }
 
+  // Tap the circle to select. Tap the photo to open it full screen, except
+  // while something is selected: then a tap selects, like Google Photos.
   $('#a-grid').addEventListener('click', e => {
     const t = e.target.closest('.a-tile');
     if (!t) return;
     const id = t.dataset.id;
+    if (!e.target.closest('.a-mark') && state.selected.size === 0) {
+      openPreview(id);
+      return;
+    }
+    toggleSelect(id);
+  });
+
+  function toggleSelect(id) {
     if (state.selected.has(id)) state.selected.delete(id); else state.selected.add(id);
-    t.classList.toggle('is-selected', state.selected.has(id));
-    t.setAttribute('aria-pressed', String(state.selected.has(id)));
+    const t = $('.a-tile[data-id="' + CSS.escape(id) + '"]');
+    if (t) {
+      t.classList.toggle('is-selected', state.selected.has(id));
+      t.setAttribute('aria-pressed', String(state.selected.has(id)));
+    }
     const list = shown();
     $('#select-all').textContent = list.length && list.every(p => state.selected.has(p.id)) ? 'Select none' : 'Select all';
     renderBar();
-  });
+  }
 
   $('#select-all').addEventListener('click', () => {
     const list = shown();
@@ -277,13 +290,14 @@
   // Hide / unhide
   // ------------------------------------------------------------------
 
-  async function update(changes, doneText) {
-    const ids = Array.from(state.selected);
+  /** Saves changes for the selection, or for onlyIds (keeping the selection). */
+  async function update(changes, doneText, onlyIds) {
+    const ids = onlyIds || Array.from(state.selected);
     busy(true, 'Saving ' + ids.length + (ids.length === 1 ? ' photo…' : ' photos…'));
     try {
       const r = await api('update', Object.assign({ ids: ids }, changes));
       const failed = (r.failed || []).length;
-      state.selected.clear();
+      if (!onlyIds) state.selected.clear();
       await loadTrip(state.trip, true);
       toast(failed ? doneText + ' ' + r.updated + '. ' + failed + ' failed: ' + r.failed[0].error
                    : doneText + ' ' + r.updated + (r.updated === 1 ? ' photo.' : ' photos.'));
@@ -298,6 +312,218 @@
 
   $('#hide').addEventListener('click', () => update({ hide: true }, 'Hidden'));
   $('#unhide').addEventListener('click', () => update({ hide: false }, 'Back on the site:'));
+
+  // ------------------------------------------------------------------
+  // Full-screen preview: swipe between photos, tap to zoom
+  // ------------------------------------------------------------------
+
+  const pv = { open: false, pushed: false, list: [], i: 0, token: 0, zoomed: false, lastTouch: 0 };
+  const pvStage = $('.pv-stage');
+  const pvImg = $('.pv-img');
+  const fmtFull = new Intl.DateTimeFormat(undefined, {
+    day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit', timeZone: 'UTC',
+  });
+
+  function bigUrl(p) {
+    if (p.src) return p.src;
+    return 'https://drive.google.com/thumbnail?id=' + encodeURIComponent(p.id) + '&sz=w2000';
+  }
+
+  function bigUrlAlt(p) {
+    if (p.src) return p.src;
+    return 'https://lh3.googleusercontent.com/d/' + encodeURIComponent(p.id) + '=w2000';
+  }
+
+  function openPreview(id) {
+    pv.list = shown();
+    pv.i = pv.list.findIndex(p => p.id === id);
+    if (pv.i < 0) return;
+    $('#preview').hidden = false;
+    document.body.classList.add('pv-open');
+    if (!pv.open) {
+      history.pushState({ preview: true }, ''); // Back closes the preview
+      pv.pushed = true;
+    }
+    pv.open = true;
+    showPreview();
+  }
+
+  function closePreview(fromBack) {
+    if (!pv.open) return;
+    pv.open = false;
+    setZoom(false);
+    $('#preview').hidden = true;
+    document.body.classList.remove('pv-open');
+    if (!fromBack && pv.pushed) { pv.pushed = false; history.back(); }
+    const t = $('.a-tile[data-id="' + CSS.escape((pv.list[pv.i] || {}).id || '') + '"]');
+    if (t) t.scrollIntoView({ block: 'nearest' });
+  }
+
+  window.addEventListener('popstate', () => {
+    if (pv.open) { pv.pushed = false; closePreview(true); }
+  });
+
+  function showPreview() {
+    const p = pv.list[pv.i];
+    if (!p) { closePreview(); return; }
+    const token = ++pv.token;
+    setZoom(false);
+
+    $('.pv-count').textContent = (pv.i + 1) + ' / ' + pv.list.length;
+    $('.pv-prev').disabled = pv.i === 0;
+    $('.pv-next').disabled = pv.i === pv.list.length - 1;
+    $('.pv-place').textContent = p.place || 'No place name';
+    const d = p.takenAt ? new Date(Date.UTC(+p.takenAt.slice(0, 4), +p.takenAt.slice(5, 7) - 1,
+      +p.takenAt.slice(8, 10), +p.takenAt.slice(11, 13), +p.takenAt.slice(14, 16))) : null;
+    $('.pv-date').textContent = d ? fmtFull.format(d) : 'Date unknown';
+    const meta = [p.name];
+    if (p.hidden) meta.push('Hidden from the site');
+    if (p.lat == null) meta.push('No location');
+    else if (p.gps === 'manual') meta.push('Typed pin');
+    $('.pv-meta').textContent = meta.join(' · ');
+    $('.pv-meta').classList.toggle('is-hidden', !!p.hidden);
+    $('.pv-caption').textContent = p.caption || '';
+    $('.pv-hide').textContent = p.hidden ? 'Put back on site' : 'Hide from site';
+    $('.pv-hide').classList.toggle('a-primary', !p.hidden);
+    $('.pv-hide').classList.toggle('a-secondary', !!p.hidden);
+    updatePreviewSelect();
+
+    // Small copy first (already loaded in the grid), then the large one.
+    pvImg.style.transform = '';
+    pvImg.src = thumb(p);
+    const hi = new Image();
+    hi.onload = () => { if (token === pv.token) pvImg.src = hi.src; };
+    hi.onerror = () => {
+      const alt = new Image();
+      alt.onload = () => { if (token === pv.token) pvImg.src = alt.src; };
+      alt.src = bigUrlAlt(p);
+    };
+    hi.src = bigUrl(p);
+    [pv.i - 1, pv.i + 1].forEach(j => {
+      if (pv.list[j]) { const im = new Image(); im.src = bigUrl(pv.list[j]); }
+    });
+  }
+
+  function updatePreviewSelect() {
+    const p = pv.list[pv.i];
+    const on = !!p && state.selected.has(p.id);
+    $('.pv-select').textContent = on ? 'Selected ✓' : 'Select';
+    $('.pv-select').classList.toggle('is-on', on);
+  }
+
+  function stepPreview(delta) {
+    const j = pv.i + delta;
+    if (j < 0 || j >= pv.list.length) { pvImg.style.transform = ''; return; }
+    pv.i = j;
+    showPreview();
+  }
+
+  // Tap to zoom in on that spot; tap again to fit the screen.
+  function setZoom(on, x, y) {
+    pv.zoomed = on;
+    pvStage.classList.toggle('zoomed', on);
+    if (!on) {
+      pvImg.style.width = '';
+      pvImg.style.height = '';
+      pvImg.style.margin = '';
+      return;
+    }
+    const W = pvStage.clientWidth;
+    const H = pvStage.clientHeight;
+    const r = (pvImg.naturalWidth || 3) / (pvImg.naturalHeight || 2);
+    const dispW = Math.min(W, H * r);
+    const dispH = dispW / r;
+    const fx = Math.min(1, Math.max(0, (x - (W - dispW) / 2) / dispW));
+    const fy = Math.min(1, Math.max(0, (y - (H - dispH) / 2) / dispH));
+    const zw = dispW * 2.5;
+    const zh = dispH * 2.5;
+    pvImg.style.width = zw + 'px';
+    pvImg.style.height = zh + 'px';
+    pvImg.style.margin = Math.max(0, (H - zh) / 2) + 'px ' + Math.max(0, (W - zw) / 2) + 'px';
+    pvStage.scrollLeft = fx * zw - W / 2;
+    pvStage.scrollTop = fy * zh - H / 2;
+  }
+
+  function toggleZoomAt(clientX, clientY) {
+    const rect = pvStage.getBoundingClientRect();
+    if (pv.zoomed) setZoom(false);
+    else setZoom(true, clientX - rect.left, clientY - rect.top);
+  }
+
+  // Mouse clicks (desktop). Touch taps are handled below, and the click a
+  // touch produces afterwards is ignored.
+  pvStage.addEventListener('click', e => {
+    if (Date.now() - pv.lastTouch < 600) return;
+    toggleZoomAt(e.clientX, e.clientY);
+  });
+
+  (function touch() {
+    let x0 = 0, y0 = 0, dx = 0, dy = 0, t0 = 0, active = false, multi = false, horizontal = null;
+    pvStage.addEventListener('touchstart', e => {
+      if (e.touches.length !== 1) { multi = true; return; }
+      active = true;
+      multi = false;
+      horizontal = null;
+      x0 = e.touches[0].clientX;
+      y0 = e.touches[0].clientY;
+      dx = 0; dy = 0;
+      t0 = Date.now();
+      if (!pv.zoomed) pvImg.classList.add('dragging');
+    }, { passive: true });
+    pvStage.addEventListener('touchmove', e => {
+      if (!active || e.touches.length !== 1) { multi = true; return; }
+      dx = e.touches[0].clientX - x0;
+      dy = e.touches[0].clientY - y0;
+      if (horizontal === null && (Math.abs(dx) > 8 || Math.abs(dy) > 8)) horizontal = Math.abs(dx) > Math.abs(dy);
+      // While zoomed, dragging scrolls around the photo instead of swiping.
+      if (horizontal && !pv.zoomed) pvImg.style.transform = 'translateX(' + dx + 'px)';
+    }, { passive: true });
+    const end = () => {
+      if (!active) return;
+      active = false;
+      pv.lastTouch = Date.now();
+      pvImg.classList.remove('dragging');
+      const moved = Math.abs(dx) > 10 || Math.abs(dy) > 10;
+      if (!multi && !moved && Date.now() - t0 < 400) {
+        toggleZoomAt(x0, y0); // a tap
+      } else if (!pv.zoomed && horizontal && !multi && Math.abs(dx) > 50) {
+        stepPreview(dx < 0 ? 1 : -1);
+      } else {
+        pvImg.style.transform = '';
+      }
+    };
+    pvStage.addEventListener('touchend', end);
+    pvStage.addEventListener('touchcancel', () => { active = false; pvImg.style.transform = ''; pvImg.classList.remove('dragging'); });
+  })();
+
+  $('.pv-close').addEventListener('click', () => closePreview());
+  $('.pv-prev').addEventListener('click', () => stepPreview(-1));
+  $('.pv-next').addEventListener('click', () => stepPreview(1));
+  document.addEventListener('keydown', e => {
+    if (!pv.open) return;
+    if (e.key === 'Escape') closePreview();
+    else if (e.key === 'ArrowLeft') stepPreview(-1);
+    else if (e.key === 'ArrowRight') stepPreview(1);
+  });
+
+  $('.pv-select').addEventListener('click', () => {
+    const p = pv.list[pv.i];
+    if (!p) return;
+    toggleSelect(p.id);
+    updatePreviewSelect();
+  });
+
+  $('.pv-hide').addEventListener('click', async () => {
+    const p = pv.list[pv.i];
+    if (!p) return;
+    const ok = await update({ hide: !p.hidden }, p.hidden ? 'Back on the site:' : 'Hidden', [p.id]);
+    if (!ok || !pv.open) return;
+    // Reload the list; if the photo dropped out of the current filter, show the next one.
+    pv.list = shown();
+    const i = pv.list.findIndex(x => x.id === p.id);
+    pv.i = i >= 0 ? i : Math.min(pv.i, pv.list.length - 1);
+    if (pv.i < 0) closePreview(); else showPreview();
+  });
 
   // ------------------------------------------------------------------
   // Edit location sheet
