@@ -33,14 +33,27 @@
       { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   }
 
-  function thumb(p) {
-    if (p.src) return p.src;
-    return 'https://drive.google.com/thumbnail?id=' + encodeURIComponent(p.id) + '&sz=w400';
+  const SIZES = [400, 600, 900, 1200, 1600, 2000];
+  const dpr = Math.min(window.devicePixelRatio || 1, 3);
+
+  function sizeFor(cssWidth) {
+    const want = cssWidth * dpr;
+    return SIZES.find(s => s >= want) || SIZES[SIZES.length - 1];
   }
 
-  function thumbAlt(p) {
+  function thumb(p, w) {
     if (p.src) return p.src;
-    return 'https://lh3.googleusercontent.com/d/' + encodeURIComponent(p.id) + '=w400';
+    return 'https://drive.google.com/thumbnail?id=' + encodeURIComponent(p.id) + '&sz=w' + (w || 400);
+  }
+
+  function thumbAlt(p, w) {
+    if (p.src) return p.src;
+    return 'https://lh3.googleusercontent.com/d/' + encodeURIComponent(p.id) + '=w' + (w || 400);
+  }
+
+  function orientation(p) {
+    if (!p.w || !p.h) return 'landscape';
+    return p.h > p.w * 1.05 ? 'portrait' : 'landscape';
   }
 
   function parseLocal(s) {
@@ -49,6 +62,7 @@
   }
 
   const fmtMonth = new Intl.DateTimeFormat(undefined, { month: 'short', timeZone: 'UTC' });
+  const fmtDay = new Intl.DateTimeFormat(undefined, { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' });
 
   function ordinal(n) {
     const sfx = ['th', 'st', 'nd', 'rd'];
@@ -202,20 +216,19 @@
     $('#summary').textContent = list.length + ' shown · ' + all.length + ' total' +
       (hiddenCount ? ' · ' + hiddenCount + ' hidden' : '');
 
+    // Same layout as the family site: landscape full width (3:2), portrait
+    // pairs (3:4 each), a lone portrait full width (4:5), panoramas less cropped.
     const grid = $('#a-grid');
+    const width = grid.clientWidth || window.innerWidth;
+    const full = sizeFor(width);
+    const half = sizeFor(width / 2);
+    const showDays = state.day === 'all';
     const frag = document.createDocumentFragment();
-    let prevDate;
-    list.forEach(p => {
-      if (state.day === 'all' && p.date !== prevDate) {
-        const h = document.createElement('div');
-        h.className = 'a-day';
-        h.textContent = p.date ? dayLabel(p.date) : 'Date unknown';
-        frag.appendChild(h);
-        prevDate = p.date;
-      }
+
+    const tile = (p, cls, w) => {
       const b = document.createElement('button');
       b.type = 'button';
-      b.className = 'a-tile' + (p.hidden ? ' is-hidden' : '') + (state.selected.has(p.id) ? ' is-selected' : '');
+      b.className = 'tile a-tile ' + cls + (p.hidden ? ' is-hidden' : '') + (state.selected.has(p.id) ? ' is-selected' : '');
       b.dataset.id = p.id;
       const badges = [];
       if (p.hidden) badges.push('<span class="a-badge b-hidden">Hidden</span>');
@@ -224,14 +237,51 @@
       b.innerHTML = '<img alt="" loading="lazy" decoding="async">' +
         '<span class="a-mark"></span>' +
         '<span class="a-badges">' + badges.join('') + '</span>' +
-        '<span class="a-place">' + esc(p.place || p.name) + '</span>';
+        '<div class="ov"><span class="t-place">' + esc(p.place || p.name) + '</span>' +
+        (p.caption ? '<span class="t-cap">' + esc(p.caption) + '</span>' : '') + '</div>';
       b.setAttribute('aria-pressed', String(state.selected.has(p.id)));
       b.setAttribute('aria-label', (p.place || p.name) + (p.hidden ? ', hidden' : ''));
       const img = b.querySelector('img');
-      img.onerror = () => { img.onerror = null; img.src = thumbAlt(p); };
-      img.src = thumb(p);
-      frag.appendChild(b);
-    });
+      img.onload = () => img.classList.add('loaded');
+      img.onerror = () => { img.onerror = null; img.src = thumbAlt(p, w); };
+      img.src = thumb(p, w);
+      if (p.w && p.h && cls === '' && p.w / p.h > 2) {
+        b.style.aspectRatio = Math.min(p.w / p.h, 2.4).toFixed(3);
+      }
+      return b;
+    };
+
+    let prevDate;
+    let i = 0;
+    while (i < list.length) {
+      const p = list[i];
+      if (showDays && (i === 0 || p.date !== prevDate)) {
+        const h = document.createElement('div');
+        h.className = 'day-head';
+        const d = parseLocal(p.date);
+        h.innerHTML = d
+          ? '<strong>' + esc(dayLabel(p.date).split(' – ')[0]) + '</strong><span>' + esc(fmtDay.format(d)) + '</span>'
+          : '<strong>Date unknown</strong>';
+        frag.appendChild(h);
+        prevDate = p.date;
+      }
+      const next = list[i + 1];
+      if (orientation(p) === 'portrait') {
+        if (next && orientation(next) === 'portrait' && (!showDays || next.date === p.date)) {
+          const row = document.createElement('div');
+          row.className = 'row';
+          row.appendChild(tile(p, 'r-portrait', half));
+          row.appendChild(tile(next, 'r-portrait', half));
+          frag.appendChild(row);
+          i += 2;
+          continue;
+        }
+        frag.appendChild(tile(p, 'r-solo', full));
+      } else {
+        frag.appendChild(tile(p, '', full));
+      }
+      i++;
+    }
     grid.replaceChildren(frag);
     $('#a-empty').hidden = list.length > 0;
 
