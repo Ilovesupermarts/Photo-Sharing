@@ -10,7 +10,7 @@
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
         integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="">
   <link rel="stylesheet" href="css/styles.css?v=12">
-  <link rel="stylesheet" href="css/admin.css?v=13">
+  <link rel="stylesheet" href="css/admin.css?v=14">
 </head>
 <body class="admin">
 
@@ -37,15 +37,19 @@
       <div class="a-row">
         <select id="day-select" class="a-select" aria-label="Day"></select>
         <select id="show-select" class="a-select" aria-label="Show">
-          <option value="all">All photos</option>
           <option value="visible">On the site</option>
-          <option value="hidden">Hidden</option>
           <option value="nopin">No location</option>
+          <option value="hidden">Hidden</option>
+          <option value="all">All, including hidden</option>
         </select>
       </div>
       <div class="a-row a-row-small">
         <span id="summary"></span>
         <button type="button" id="select-all" class="a-text-btn">Select all</button>
+      </div>
+      <div id="savebar" role="status" aria-live="polite" hidden>
+        <span class="sb-text"></span>
+        <div class="sb-track"><div class="sb-fill"></div></div>
       </div>
     </header>
 
@@ -141,6 +145,6 @@
           integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
   <script src="js/basemaps.js?v=12"></script>
   <script src="js/config.js?v=12"></script>
-  <script src="js/admin.js?v=13"></script>
+  <script src="js/admin.js?v=15"></script>
 </body>
 </html>
