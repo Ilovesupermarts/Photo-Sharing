@@ -558,12 +558,12 @@ function normalizeExifDate_(exifTime) {
   // EXIF format: "2026:11:15 16:42:03"
   const s = String(exifTime || '');
   if (s.length < 19) return null;
-  const y = s.substr(0, 4);
-  const mo = s.substr(5, 2);
-  const d = s.substr(8, 2);
-  const hh = s.substr(11, 2);
-  const mi = s.substr(14, 2);
-  const ss = s.substr(17, 2);
+  const y = s.slice(0, 4);
+  const mo = s.slice(5, 7);
+  const d = s.slice(8, 10);
+  const hh = s.slice(11, 13);
+  const mi = s.slice(14, 16);
+  const ss = s.slice(17, 19);
   const ok = [y, mo, d, hh, mi, ss].every(isDigits_);
   if (!ok || y === '0000') return null;
   return y + '-' + mo + '-' + d + 'T' + hh + ':' + mi + ':' + ss;
@@ -591,7 +591,7 @@ function writeCache_(slug, str, ttl) {
   const n = Math.max(1, Math.ceil(str.length / CACHE_CHUNK_CHARS));
   const entries = {};
   for (let i = 0; i < n; i++) {
-    entries[base + '_' + i] = str.substr(i * CACHE_CHUNK_CHARS, CACHE_CHUNK_CHARS);
+    entries[base + '_' + i] = str.slice(i * CACHE_CHUNK_CHARS, (i + 1) * CACHE_CHUNK_CHARS);
   }
   entries[base] = String(n);
   try {
