@@ -72,6 +72,7 @@ function normalizeKey_(s) {
  *   action "update"  { ids: [...], hide: true|false,
  *                      place: { mode: "keep"|"set"|"clear", value },
  *                      pin:   { mode: "keep"|"set"|"clear", lat, lng } }
+ *   action "trash"   { ids: [...] } move hidden photos to the Drive bin
  */
 function doPost(e) {
   try {
@@ -102,6 +103,9 @@ function doPost(e) {
     }
     if (req.action === 'update') {
       return json_(applyUpdates_(slug, req));
+    }
+    if (req.action === 'trash') {
+      return json_(trashHidden_(slug, req));
     }
     return json_({ error: 'bad_action' });
   } catch (err) {
@@ -157,6 +161,31 @@ function applyUpdates_(slug, req) {
     }
   });
 
+  CacheService.getScriptCache().remove(cacheKey_(slug));
+  return result;
+}
+
+/**
+ * Moves photos to the Drive bin (restorable from there for 30 days). Only
+ * photos that are already hidden, and in the trip folder, are accepted.
+ */
+function trashHidden_(slug, req) {
+  const trip = TRIPS[slug];
+  const ids = Array.isArray(req.ids) ? req.ids.slice(0, 500) : [];
+  const result = { trashed: 0, failed: [] };
+  ids.forEach(function (id) {
+    try {
+      const f = Drive.Files.get(String(id), { fields: 'id, parents, appProperties', supportsAllDrives: true });
+      if (!f.parents || f.parents.indexOf(trip.folderId) === -1) {
+        throw new Error('This photo is not in the trip folder');
+      }
+      if (!isHidden_(f)) throw new Error('Only hidden photos can be deleted. Hide it first.');
+      Drive.Files.update({ trashed: true }, f.id);
+      result.trashed++;
+    } catch (err) {
+      result.failed.push({ id: String(id), error: String((err && err.message) || err) });
+    }
+  });
   CacheService.getScriptCache().remove(cacheKey_(slug));
   return result;
 }

@@ -111,7 +111,7 @@
         admin_disabled: 'Admin is switched off. Set ADMIN_PASSWORD in the Apps Script, then deploy a new version.',
         not_found: 'That trip isn’t in the script’s TRIPS list.',
         bad_coordinates: 'Those coordinates aren’t valid.',
-        bad_action: 'The Apps Script is out of date. Paste the latest Code.gs and deploy a new version.',
+        bad_action: 'The Apps Script is out of date. Paste the latest App.gs and deploy a new version.',
       };
       const err = new Error(msgs[data.error] || ('Server error: ' + (data.message || data.error)));
       err.code = data.error;
@@ -535,6 +535,10 @@
     const sel = selectedPhotos();
     $('#bar').hidden = sel.length === 0;
     $('#sel-count').textContent = sel.length + (sel.length === 1 ? ' photo selected' : ' photos selected');
+    // When everything selected is hidden, Delete takes the place of Hide.
+    const allHidden = sel.length > 0 && sel.every(p => p.hidden);
+    $('#hide').hidden = allHidden;
+    $('#delete').hidden = !allHidden;
     $('#hide').disabled = !sel.some(p => !p.hidden);
     $('#unhide').disabled = !sel.some(p => p.hidden);
     $('#copy-pin').disabled = !(sel.some(p => p.lat == null) && sel.some(p => p.lat != null));
@@ -580,7 +584,7 @@
     ids.forEach(id => { const p = byId.get(id); if (p) applyLocal(p, changes); save.pending.add(id); });
     if (!onlyIds) { state.selected.clear(); anchorId = null; }
     for (let i = 0; i < ids.length; i += BATCH) {
-      save.queue.push({ trip: state.trip, ids: ids.slice(i, i + BATCH), changes: changes });
+      save.queue.push({ action: 'update', trip: state.trip, ids: ids.slice(i, i + BATCH), changes: changes });
     }
     save.total += ids.length;
     save.texts.push({ text: doneText, n: ids.length });
@@ -590,13 +594,30 @@
     return true;
   }
 
+  /** Moves hidden photos to the Drive bin; they leave the page at once. */
+  function trashPhotos(ids) {
+    const gone = new Set(ids);
+    state.data.photos = state.data.photos.filter(p => !gone.has(p.id));
+    ids.forEach(id => state.selected.delete(id));
+    anchorId = null;
+    for (let i = 0; i < ids.length; i += BATCH) {
+      save.queue.push({ action: 'trash', trip: state.trip, ids: ids.slice(i, i + BATCH), changes: {} });
+    }
+    save.total += ids.length;
+    save.texts.push({ text: 'Moved to the Drive bin:', n: ids.length });
+    renderDays();
+    render();
+    renderSaveBar();
+    runQueue();
+  }
+
   async function runQueue() {
     if (save.running) return;
     save.running = true;
     while (save.queue.length) {
       const job = save.queue[0];
       try {
-        const r = await api('update', Object.assign({ trip: job.trip, ids: job.ids }, job.changes));
+        const r = await api(job.action, Object.assign({ trip: job.trip, ids: job.ids }, job.changes));
         (r.failed || []).forEach(f => save.failed.push(f));
       } catch (e) {
         job.ids.forEach(id => save.failed.push({ id: id, error: e.message }));
@@ -662,6 +683,15 @@
 
   $('#hide').addEventListener('click', () => update({ hide: true }, 'Hidden'));
   $('#unhide').addEventListener('click', () => update({ hide: false }, 'Back on the site:'));
+
+  $('#delete').addEventListener('click', () => {
+    const ids = selectedPhotos().filter(p => p.hidden).map(p => p.id);
+    if (!ids.length) return;
+    const n = ids.length;
+    const what = n === 1 ? 'this hidden photo' : 'these ' + n + ' hidden photos';
+    if (!confirm('Delete ' + what + '?\n\nThey move to the Google Drive bin, where you can restore them for 30 days.')) return;
+    trashPhotos(ids);
+  });
 
   // ------------------------------------------------------------------
   // Full-screen preview: swipe between photos, tap to zoom
@@ -1110,6 +1140,12 @@
       const norm = t => t.toLowerCase().normalize('NFD').replace(/[^a-z ]/g, '');
       const words = norm(q).split(' ').filter(w => w.length >= 4);
       return { results: places.filter(p => words.some(w => norm(p.address).replace(/ /g, '').indexOf(w) !== -1)) };
+    }
+    if (action === 'trash') {
+      await new Promise(r => setTimeout(r, 700));
+      const ids = new Set(extra.ids.filter(id => (demoData.photos.find(x => x.id === id) || {}).hidden));
+      demoData.photos = demoData.photos.filter(p => !ids.has(p.id));
+      return { trashed: ids.size, failed: extra.ids.filter(id => !ids.has(id)).map(id => ({ id: id, error: 'Only hidden photos can be deleted' })) };
     }
     if (action === 'update') {
       await new Promise(r => setTimeout(r, 700)); // feel like the real script
