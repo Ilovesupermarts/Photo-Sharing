@@ -15,7 +15,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Serif+JP:wght@400;600&display=swap">
-  <link rel="stylesheet" href="css/styles.css?v=12">
+  <link rel="stylesheet" href="css/styles.css?v=14">
   <link rel="preload" as="image" href="Intro/web/01.jpg">
 </head>
 <body class="mode-split is-loading">
@@ -77,9 +77,15 @@
       <p class="v-meta"></p>
       <p class="v-caption"></p>
       <div class="v-actions">
-        <a class="v-btn v-download" target="_blank" rel="noopener">Download original</a>
-        <a class="v-btn v-gmaps" target="_blank" rel="noopener">Open in Google Maps</a>
-        <button type="button" class="v-btn v-share">Share photo</button>
+        <a class="v-btn v-download" target="_blank" rel="noopener" aria-label="Download original" title="Download original">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5v11M7.5 10l4.5 4.5 4.5-4.5M4.5 16.5v2.5a1.5 1.5 0 0 0 1.5 1.5h12a1.5 1.5 0 0 0 1.5-1.5v-2.5"/></svg>
+        </a>
+        <a class="v-btn v-gmaps" target="_blank" rel="noopener" aria-label="Open in Google Maps" title="Open in Google Maps">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21s-6.5-6.1-6.5-11.2a6.5 6.5 0 0 1 13 0C18.5 14.9 12 21 12 21z"/><circle cx="12" cy="9.8" r="2.4"/></svg>
+        </a>
+        <button type="button" class="v-btn v-share" aria-label="Share photo" title="Share photo">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 14.5V3.5M7.5 8 12 3.5 16.5 8M8.5 11H6a1.5 1.5 0 0 0-1.5 1.5v6.5A1.5 1.5 0 0 0 6 20.5h12a1.5 1.5 0 0 0 1.5-1.5v-6.5A1.5 1.5 0 0 0 18 11h-2.5"/></svg>
+        </button>
       </div>
     </div>
   </div>
@@ -106,9 +112,9 @@
           integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
   <script src="https://unpkg.com/leaflet.markercluster@1.5.3/dist/leaflet.markercluster.js"
           integrity="sha256-Hk4dIpcqOSb0hZjgyvFOP+cEmDXUKKNE/tT542ZbNQg=" crossorigin=""></script>
-  <script src="js/basemaps.js?v=12"></script>
-  <script src="js/config.js?v=12"></script>
-  <script src="js/intro.js?v=12"></script>
-  <script src="js/app.js?v=12"></script>
+  <script src="js/basemaps.js?v=14"></script>
+  <script src="js/config.js?v=14"></script>
+  <script src="js/intro.js?v=14"></script>
+  <script src="js/app.js?v=14"></script>
 </body>
 </html>
