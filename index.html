@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0e1319">
+  <meta name="robots" content="noindex, nofollow">
+  <meta name="referrer" content="strict-origin-when-cross-origin">
+  <title>Family Photos</title>
+
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
+        integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="">
+  <link rel="stylesheet" href="https://unpkg.com/leaflet.markercluster@1.5.3/dist/MarkerCluster.css"
+        integrity="sha256-YU3qCpj/P06tdPBJGPax0bm6Q1wltfwjsho5TR4+TYc=" crossorigin="">
+  <link rel="stylesheet" href="css/styles.css">
+</head>
+<body class="mode-split is-loading">
+
+  <div id="app">
+    <!-- Map pane -->
+    <section id="map-pane" aria-label="Map">
+      <div id="map"></div>
+      <div class="map-chrome">
+        <div class="chip title-chip">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4h6l1.5 2H20a1 1 0 0 1 1 1v11a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h3.5L9 4zm3 4.5a4.5 4.5 0 1 0 0 9 4.5 4.5 0 0 0 0-9zm0 2a2.5 2.5 0 1 1 0 5 2.5 2.5 0 0 1 0-5z"/></svg>
+          <span class="trip-title"></span>
+        </div>
+        <div class="chip count-chip trip-count"></div>
+      </div>
+      <nav class="days days-map" aria-label="Filter by day"></nav>
+      <div class="map-note chip" hidden></div>
+      <div id="filmstrip" aria-label="Photos"></div>
+    </section>
+
+    <!-- Gallery pane -->
+    <section id="gallery-pane" aria-label="Photos">
+      <header class="gallery-head">
+        <h1 class="trip-title"></h1>
+        <p class="trip-sub"></p>
+      </header>
+      <nav class="days days-gallery" aria-label="Filter by day"></nav>
+      <div id="grid"></div>
+      <p class="grid-foot"></p>
+    </section>
+  </div>
+
+  <!-- Floating mode switcher -->
+  <nav id="modes" role="tablist" aria-label="View">
+    <button type="button" role="tab" data-mode="split">Split</button>
+    <button type="button" role="tab" data-mode="photos">Photos</button>
+    <button type="button" role="tab" data-mode="map">Map</button>
+  </nav>
+
+  <!-- Photo viewer -->
+  <div id="viewer" role="dialog" aria-modal="true" aria-label="Photo" hidden>
+    <div class="v-top">
+      <span class="chip chip-dark v-count"></span>
+      <button type="button" class="chip chip-dark v-close" aria-label="Close">
+        Close
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6.4 5 12 10.6 17.6 5 19 6.4 13.4 12 19 17.6 17.6 19 12 13.4 6.4 19 5 17.6 10.6 12 5 6.4z"/></svg>
+      </button>
+    </div>
+    <div class="v-photo">
+      <img class="v-img" alt="">
+      <button type="button" class="v-nav v-prev" aria-label="Previous photo">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15.4 5 8.4 12l7 7-1.4 1.4L5.6 12 14 3.6z"/></svg>
+      </button>
+      <button type="button" class="v-nav v-next" aria-label="Next photo">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m8.6 19 7-7-7-7L10 3.6 18.4 12 10 20.4z"/></svg>
+      </button>
+    </div>
+    <div class="v-side">
+      <div class="v-info">
+        <div class="v-head">
+          <h2 class="v-place"></h2>
+          <span class="v-date"></span>
+        </div>
+        <p class="v-region"></p>
+        <p class="v-caption"></p>
+        <div class="v-actions">
+          <a class="v-btn v-download" target="_blank" rel="noopener">Download original</a>
+          <a class="v-btn v-gmaps" target="_blank" rel="noopener">Open in Google Maps</a>
+          <button type="button" class="v-btn v-share">Share photo</button>
+        </div>
+      </div>
+      <div class="v-map-wrap">
+        <div id="vmap"></div>
+        <button type="button" class="chip v-expand">Expand map</button>
+        <p class="v-nomap">No location recorded for this photo</p>
+      </div>
+    </div>
+  </div>
+
+  <!-- Loading / passcode / error screen -->
+  <div id="screen" role="status">
+    <div class="screen-card">
+      <div class="spinner" aria-hidden="true"></div>
+      <h2 class="screen-title">Loading photos…</h2>
+      <p class="screen-text"></p>
+      <form class="passcode" hidden>
+        <label for="passcode-input">Family passcode</label>
+        <input id="passcode-input" type="text" autocomplete="off" autocapitalize="none" spellcheck="false" required>
+        <button type="submit">Open photos</button>
+        <p class="passcode-error" hidden>That passcode didn't work. Please try again.</p>
+      </form>
+      <button type="button" class="screen-retry" hidden>Try again</button>
+    </div>
+  </div>
+
+  <div id="toast" role="status" aria-live="polite" hidden></div>
+
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
+          integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
+  <script src="https://unpkg.com/leaflet.markercluster@1.5.3/dist/leaflet.markercluster.js"
+          integrity="sha256-Hk4dIpcqOSb0hZjgyvFOP+cEmDXUKKNE/tT542ZbNQg=" crossorigin=""></script>
+  <script src="js/config.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>
