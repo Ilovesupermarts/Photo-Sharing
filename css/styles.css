@@ -623,3 +623,199 @@ body:not(.is-loading) #screen { display: none; }
 @media (prefers-reduced-motion: reduce) {
   * { transition: none !important; animation: none !important; }
 }
+
+/* ---------- Scrolling intro ---------- */
+
+body.intro-open #modes { display: none; }
+
+#intro {
+  position: fixed;
+  inset: 0;
+  z-index: 3500; /* above the loading screen, so the site loads behind it */
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  background: #07090c;
+  color: #fff;
+  outline: none;
+  scrollbar-width: none;
+  transition: opacity 0.6s ease;
+}
+#intro::-webkit-scrollbar { display: none; }
+#intro.leaving { opacity: 0 !important; pointer-events: none; }
+
+.intro-track { position: relative; pointer-events: none; }
+
+.intro-stage {
+  position: sticky;
+  top: 0;
+  height: 100vh;
+  height: 100dvh;
+  margin-bottom: -100vh;
+  margin-bottom: -100dvh;
+  overflow: hidden;
+  z-index: 1;
+}
+
+.intro-slides, .intro-slide, .intro-shade { position: absolute; inset: 0; }
+.intro-slide { will-change: opacity, transform; transform-origin: 50% 50%; }
+.intro-slide img {
+  width: 100%; height: 100%;
+  object-fit: cover;
+  display: block;
+  opacity: 0;
+  transition: opacity 0.8s ease;
+}
+.intro-slide.loaded img { opacity: 1; }
+
+.intro-shade {
+  background:
+    radial-gradient(120% 80% at 50% 45%, rgba(0, 0, 0, 0) 40%, rgba(0, 0, 0, 0.45) 100%),
+    linear-gradient(to bottom, rgba(0, 0, 0, 0.35) 0%, rgba(0, 0, 0, 0) 28%, rgba(0, 0, 0, 0) 45%, rgba(0, 0, 0, 0.72) 100%);
+  pointer-events: none;
+}
+
+.intro-title-wrap {
+  position: absolute;
+  left: 16px; right: 16px;
+  top: 50%;
+  margin-top: -0.6em;
+  text-align: center;
+  will-change: opacity, transform, filter;
+  font-size: clamp(42px, 11vw, 128px);
+}
+.intro-title {
+  margin: 0;
+  font-family: "Noto Serif JP", "Hiragino Mincho ProN", "Yu Mincho", Georgia, serif;
+  font-weight: 600;
+  font-size: 1em;
+  line-height: 1.05;
+  letter-spacing: -0.01em;
+  text-shadow: 0 4px 30px rgba(0, 0, 0, 0.45);
+  opacity: 0;
+  transform: translateY(30px);
+}
+.intro-rule {
+  width: 72px; height: 2px;
+  margin: 0.32em auto 0;
+  background: #e8b57a;
+  transform: scaleX(0);
+}
+#intro.ready .intro-title { animation: intro-rise 1.4s cubic-bezier(0.2, 0.7, 0.2, 1) 0.15s forwards; }
+#intro.ready .intro-rule { animation: intro-grow 1.2s cubic-bezier(0.2, 0.7, 0.2, 1) 0.8s forwards; }
+@keyframes intro-rise { to { opacity: 1; transform: none; } }
+@keyframes intro-grow { to { transform: scaleX(1); } }
+
+.intro-lines {
+  position: absolute;
+  left: 0; right: 0;
+  bottom: calc(14vh + var(--safe-b));
+  pointer-events: none;
+}
+.intro-line {
+  position: absolute;
+  bottom: 0;
+  left: 16px; right: 16px;
+  max-width: 760px;
+  margin: 0 auto;
+  font-family: "Noto Serif JP", "Hiragino Mincho ProN", "Yu Mincho", Georgia, serif;
+  font-size: clamp(19px, 2.6vw, 30px);
+  line-height: 1.55;
+  text-align: center;
+  text-shadow: 0 2px 16px rgba(0, 0, 0, 0.6);
+  visibility: hidden;
+  will-change: opacity, transform;
+}
+.intro-line span { display: inline-block; will-change: opacity, transform; }
+.intro-line span.jp { color: #f3c892; font-weight: 600; }
+
+.intro-hint {
+  position: absolute;
+  left: 50%;
+  bottom: calc(26px + var(--safe-b));
+  transform: translateX(-50%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  letter-spacing: 0.25em;
+  text-transform: uppercase;
+  color: rgba(255, 255, 255, 0.85);
+  cursor: pointer;
+}
+.intro-hint i {
+  width: 22px; height: 34px;
+  border: 2px solid rgba(255, 255, 255, 0.8);
+  border-radius: 12px;
+  position: relative;
+}
+.intro-hint i::after {
+  content: "";
+  position: absolute;
+  left: 50%; top: 6px;
+  width: 4px; height: 7px;
+  margin-left: -2px;
+  border-radius: 2px;
+  background: #fff;
+  animation: intro-wheel 1.6s ease-in-out infinite;
+}
+@keyframes intro-wheel {
+  0% { opacity: 0; transform: translateY(0); }
+  30% { opacity: 1; }
+  100% { opacity: 0; transform: translateY(12px); }
+}
+
+.intro-enter, .intro-skip {
+  position: absolute;
+  border: 0;
+  cursor: pointer;
+  font-weight: 600;
+  border-radius: var(--radius-pill);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+}
+.intro-enter {
+  left: 50%;
+  bottom: calc(28px + var(--safe-b));
+  padding: 13px 26px;
+  font-size: 16px;
+  white-space: nowrap;
+  background: #fff;
+  color: #111;
+  box-shadow: var(--shadow);
+  opacity: 0;
+  pointer-events: none;
+  transform: translate(-50%, 16px);
+  transition: opacity 0.4s ease, transform 0.4s ease;
+}
+.intro-enter.show { opacity: 1; pointer-events: auto; transform: translate(-50%, 0); }
+.intro-skip {
+  top: calc(14px + var(--safe-t));
+  right: 14px;
+  padding: 8px 14px;
+  font-size: 13px;
+  background: rgba(20, 24, 30, 0.45);
+  color: #fff;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+}
+
+.intro-progress {
+  position: absolute;
+  left: 0; right: 0; top: 0;
+  height: 3px;
+  background: rgba(255, 255, 255, 0.12);
+}
+.intro-progress b {
+  display: block;
+  height: 100%;
+  background: #e8b57a;
+  transform-origin: 0 50%;
+  transform: scaleX(0);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .intro-title { opacity: 1; transform: none; }
+  .intro-rule { transform: none; }
+}
