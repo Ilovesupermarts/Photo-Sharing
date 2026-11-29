@@ -1,2 +1,118 @@
-# Photo-Sharing
-Photo sharing
+# Family Photo Map
+
+A private holiday photo site for family. Photos stay in a Google Drive folder,
+each one gets a pin on a map and a readable place name, and relatives open a
+single link with no sign-in.
+
+- **Photos and captions:** Google Drive (your existing storage)
+- **Backend:** Google Apps Script web app (`apps-script/Code.gs`) returning JSON
+- **Frontend:** static page on GitHub Pages (Leaflet 1.9.4 + OpenStreetMap)
+
+Preview the site with sample data: open `index.html?demo=1`.
+
+---
+
+## 1. Drive folder
+
+1. Make one folder per trip and put the original photos in it. Photos sent
+   through WhatsApp or Messenger lose their GPS data, so use the originals.
+2. Share the folder: **Share → General access → Anyone with the link → Viewer**.
+   This is required for the images to load on the site.
+3. Copy the folder ID, the part after `/folders/` in its URL.
+
+## 2. Apps Script
+
+1. Open your script at <https://script.google.com> and replace its code with
+   [`apps-script/Code.gs`](apps-script/Code.gs).
+2. Edit `TRIPS` at the top:
+   ```js
+   const TRIPS = {
+     'kyoto-2026-x8k2': { folderId: '1Q_5s…', title: 'Kyoto Holiday', passcode: '' },
+   };
+   ```
+   The slug (`kyoto-2026-x8k2`) goes in the link you send to family, so add a
+   few random characters. Set `passcode` if you want relatives to type one
+   word once; leave it empty for link-only access.
+3. Optional: add your home to `PRIVACY_ZONES` so photos taken there get no pin.
+4. **Services (+)**: make sure **Drive API** is added and set to **v3**.
+5. Run **`warmUp`** once from the toolbar and approve the permissions. It looks
+   up every place name and logs a summary. Run it again after adding photos.
+6. **Deploy → Manage deployments → ✏️ Edit → Version: New version → Deploy.**
+   Editing your existing deployment keeps the same `/exec` URL. Settings:
+   *Execute as: Me*, *Who has access: Anyone*.
+7. Optional: run **`installHourlyWarmUp`** so new photos and captions show up
+   on their own within an hour.
+
+Check it works: open `<exec URL>?trip=kyoto-2026-x8k2` in a browser and you
+should see JSON.
+
+## 3. GitHub Pages
+
+1. `js/config.js`: set `apiUrl` to your `/exec` URL (already filled in).
+2. Repository **Settings → Pages → Deploy from a branch →** pick the branch
+   and `/ (root)`.
+3. Send family the link: `https://<user>.github.io/<repo>/?trip=kyoto-2026-x8k2`
+
+The repository is public, so it contains no folder IDs, trip slugs or
+passcodes. Those stay in the Apps Script.
+
+---
+
+## Captions and places: the Description field
+
+Edit a photo's **Description** in Drive (file details panel):
+
+| Description | Result |
+|---|---|
+| `Amazing sunset views` | Caption only; place name is looked up automatically |
+| `Kiyomizu-dera \| Amazing sunset views` | Your place name + caption |
+| `Kiyomizu-dera \|` | Your place name, no caption |
+| `@34.9948, 135.7850 \| Kiyomizu-dera \| Caption` | Manual pin for photos with no GPS |
+| `@34.9948, 135.7850 \| Kiyomizu-dera` | Manual pin + place name |
+| `34.9948, 135.7850` | Manual pin (paste straight from Google Maps) |
+
+Manual pins show in purple. Captions appear on the site within 10 minutes. To
+see them at once, run `clearTripCache` in the script editor.
+
+## Features
+
+- **Map:** a pin for every photo, numbered clusters where many photos were
+  taken in one spot, and a dashed route in time order that breaks at overnight
+  gaps and long journeys.
+- **Place names:** Apps Script's built-in Google geocoder in English, looked up
+  once per ~100 m square and stored permanently, with neighbourhood or
+  landmark detail ("Higashiyama Ward, Kyoto").
+- **Three modes:** Split (map 32% + photos), Photos (full-screen gallery) and
+  Map (full map + filmstrip). Wide screens show map and photos side by side.
+- **Gapless grid:** landscape photos run full width at 3:2, two portraits pair
+  up at 3:4, and a lone portrait runs full width at 4:5. The layout uses the
+  EXIF dimensions and rotation before images load.
+- **Day filter:** All / Day 1 / Day 2… chips, and day headings in the gallery.
+- **Viewer:** the full-size photo with place, date, caption and a live
+  mini-map. Swipe left or right to move between photos; for portrait photos
+  the map can expand. The phone's Back button closes the viewer.
+- **For family:** each photo has its own link (Share photo), plus Download
+  original and Open in Google Maps buttons.
+- **Fast:** the script caches each trip and the browser keeps the last copy,
+  so repeat visits open instantly. Grid images are sized to the screen;
+  full-size images load only in the viewer.
+
+## Script helper functions (run from the Apps Script editor)
+
+| Function | Use |
+|---|---|
+| `warmUp` | Build every trip now, with no time limit on place lookups |
+| `installHourlyWarmUp` | Rebuild every hour automatically |
+| `clearTripCache` | Show caption edits immediately |
+| `clearPlaceNames` | Re-run every place-name lookup |
+| `testFetch` | Log the first trip's JSON |
+
+## Things to know
+
+- The image URLs (`drive.google.com/thumbnail`, falling back to
+  `lh3.googleusercontent.com`) work today but aren't official Google APIs. If
+  they break, change `imgUrl` in `js/app.js`.
+- Capture times are the camera's local time. If a family member's phone clock
+  was set to another time zone, their photos will sort slightly out of order.
+- The privacy model is "secret link". Anyone who has the link (and the
+  passcode, if set) can see the trip.

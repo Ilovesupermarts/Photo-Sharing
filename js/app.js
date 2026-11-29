@@ -1,0 +1,906 @@
+/* Family Photo Map: frontend.
+ * Reads the trip JSON from the Apps Script web app and renders the map,
+ * gallery and photo viewer. No build step, no framework. */
+(function () {
+  'use strict';
+
+  const CFG = window.PHOTO_MAP_CONFIG || {};
+  const params = new URLSearchParams(location.search);
+  const DEMO = params.has('demo');
+  const TRIP = params.get('trip') || CFG.defaultTrip || (DEMO ? 'demo' : '');
+
+  const $ = (sel, root) => (root || document).querySelector(sel);
+  const $$ = (sel, root) => Array.from((root || document).querySelectorAll(sel));
+  const store = {
+    get(k) { try { return localStorage.getItem(k); } catch (e) { return null; } },
+    set(k, v) { try { localStorage.setItem(k, v); } catch (e) { /* private mode */ } },
+    del(k) { try { localStorage.removeItem(k); } catch (e) { /* ignore */ } },
+  };
+
+  const state = {
+    trip: null,
+    photos: [],      // everything, chronological
+    list: [],        // current day filter
+    day: 'all',
+    mode: store.get('pm_mode') || 'split',
+    viewerIndex: -1,
+    viewerPushed: false,
+    activeId: null,
+    lastMapTouch: 0,
+    dataSig: '',
+  };
+  if (!['split', 'photos', 'map'].includes(state.mode)) state.mode = 'split';
+
+  // ------------------------------------------------------------------
+  // Image URLs. Built here, not in the script, so the endpoint can be
+  // swapped in one place if Google changes it.
+  // ------------------------------------------------------------------
+
+  const SIZES = [400, 600, 900, 1200, 1600, 2000];
+  const dpr = Math.min(window.devicePixelRatio || 1, 3);
+
+  function sizeFor(cssWidth) {
+    const want = cssWidth * dpr;
+    return SIZES.find(s => s >= want) || SIZES[SIZES.length - 1];
+  }
+
+  function imgUrl(p, w) {
+    if (p.src) return p.src; // demo data
+    return 'https://drive.google.com/thumbnail?id=' + encodeURIComponent(p.id) + '&sz=w' + w;
+  }
+
+  function imgUrlAlt(p, w) {
+    if (p.src) return p.src;
+    return 'https://lh3.googleusercontent.com/d/' + encodeURIComponent(p.id) + '=w' + w;
+  }
+
+  function downloadUrl(p) {
+    if (p.src) return p.src;
+    return 'https://drive.google.com/uc?export=download&id=' + encodeURIComponent(p.id);
+  }
+
+  /** Sets src with a fallback endpoint and one delayed retry. */
+  function loadImg(img, p, w, onFail) {
+    let attempt = 0;
+    img.onload = () => img.classList.add('loaded');
+    img.onerror = () => {
+      attempt++;
+      if (attempt === 1) img.src = imgUrlAlt(p, w);
+      else if (attempt === 2) setTimeout(() => { img.src = imgUrl(p, w) + '&r=1'; }, 1500);
+      else if (onFail) onFail();
+    };
+    img.src = imgUrl(p, w);
+  }
+
+  // ------------------------------------------------------------------
+  // Formatting
+  // ------------------------------------------------------------------
+
+  function esc(s) {
+    return String(s == null ? '' : s).replace(/[&<>"']/g, c => (
+      { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  }
+
+  // Capture times are camera-local with no zone. Treat them as UTC and format
+  // in UTC so nobody's own time zone shifts a photo into another day.
+  function parseLocal(s) {
+    const m = /^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2}))?/.exec(s || '');
+    if (!m) return null;
+    return new Date(Date.UTC(+m[1], +m[2] - 1, +m[3], +(m[4] || 0), +(m[5] || 0)));
+  }
+
+  const fmt = (opts) => new Intl.DateTimeFormat(undefined, Object.assign({ timeZone: 'UTC' }, opts));
+  const fmtDay = fmt({ weekday: 'short', day: 'numeric', month: 'short' });
+  const fmtShortDay = fmt({ day: 'numeric', month: 'short' });
+  const fmtFull = fmt({ day: 'numeric', month: 'short', year: 'numeric' });
+  const fmtTime = fmt({ hour: 'numeric', minute: '2-digit' });
+
+  function dayNumber(date) {
+    const a = parseLocal(state.trip && state.trip.start);
+    const b = parseLocal(date);
+    if (!a || !b) return null;
+    return Math.round((b - a) / 864e5) + 1;
+  }
+
+  function orientation(p) {
+    if (!p.w || !p.h) return 'landscape';
+    return p.h > p.w * 1.05 ? 'portrait' : 'landscape';
+  }
+
+  function distanceKm(a, b) {
+    const r = Math.PI / 180;
+    const dLat = (b.lat - a.lat) * r;
+    const dLng = (b.lng - a.lng) * r;
+    const x = Math.sin(dLat / 2) ** 2 + Math.cos(a.lat * r) * Math.cos(b.lat * r) * Math.sin(dLng / 2) ** 2;
+    return 12742 * Math.atan2(Math.sqrt(x), Math.sqrt(1 - x));
+  }
+
+  function toast(msg) {
+    const t = $('#toast');
+    t.textContent = msg;
+    t.hidden = false;
+    clearTimeout(toast.timer);
+    toast.timer = setTimeout(() => { t.hidden = true; }, 2600);
+  }
+
+  // ------------------------------------------------------------------
+  // Loading
+  // ------------------------------------------------------------------
+
+  const screen = {
+    show(title, text, opts) {
+      opts = opts || {};
+      document.body.classList.add('is-loading');
+      $('#screen').classList.toggle('no-spin', !opts.spin);
+      $('.screen-title').textContent = title;
+      $('.screen-text').textContent = text || '';
+      $('.passcode').hidden = !opts.passcode;
+      $('.passcode-error').hidden = !opts.badPasscode;
+      $('.screen-retry').hidden = !opts.retry;
+      if (opts.passcode) setTimeout(() => $('#passcode-input').focus(), 50);
+    },
+    hide() { document.body.classList.remove('is-loading'); },
+  };
+
+  const keyName = () => 'pm_key_' + TRIP;
+  const cacheName = () => 'pm_data_' + TRIP;
+
+  async function load(opts) {
+    opts = opts || {};
+    if (!TRIP) {
+      screen.show('Which trip?', 'Open the link you were sent for a trip. It looks like …/?trip=name-of-trip');
+      return;
+    }
+
+    if (DEMO) {
+      await loadScript('js/demo.js');
+      apply(window.PHOTO_MAP_DEMO);
+      return;
+    }
+
+    // Show the last copy straight away, then refresh it in the background.
+    if (!opts.silent && !state.trip) {
+      const cached = store.get(cacheName());
+      if (cached) {
+        try { apply(JSON.parse(cached)); } catch (e) { store.del(cacheName()); }
+      }
+    }
+    if (!state.trip) screen.show('Loading photos…', 'The first visit after new photos are added can take up to a minute.', { spin: true });
+
+    let data;
+    try {
+      const url = new URL(CFG.apiUrl);
+      url.searchParams.set('trip', TRIP);
+      const key = store.get(keyName());
+      if (key) url.searchParams.set('key', key);
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), 90000);
+      const res = await fetch(url.toString(), { signal: ctrl.signal, cache: 'no-store' });
+      clearTimeout(timer);
+      data = await res.json();
+    } catch (err) {
+      console.error(err);
+      if (state.trip) return; // keep showing the cached copy
+      screen.show('Couldn’t load the photos', 'Check your internet connection and try again.', { retry: true });
+      return;
+    }
+
+    if (data.error) {
+      if (data.error === 'passcode_required' || data.error === 'bad_passcode') {
+        store.del(cacheName());
+        state.trip = null;
+        screen.show(CFG.siteTitle || 'Family photos', 'Enter the passcode you were given.', {
+          passcode: true, badPasscode: data.error === 'bad_passcode' && !!store.get(keyName()),
+        });
+        return;
+      }
+      if (state.trip) return;
+      const text = data.error === 'not_found'
+        ? 'This trip link isn’t recognised. Check that you have the whole link.'
+        : 'Something went wrong on the server. Please try again in a minute.';
+      screen.show('Trip not found', text, { retry: data.error !== 'not_found' });
+      if (data.error !== 'not_found') $('.screen-title').textContent = 'Couldn’t load the photos';
+      return;
+    }
+
+    store.set(cacheName(), JSON.stringify(data));
+    apply(data);
+
+    // Some place names were still being looked up: fetch again shortly.
+    if (data.trip && data.trip.complete === false && !opts.retried) {
+      setTimeout(() => load({ silent: true, retried: true }), 25000);
+    }
+  }
+
+  function loadScript(src) {
+    return new Promise((resolve, reject) => {
+      const s = document.createElement('script');
+      s.src = src;
+      s.onload = resolve;
+      s.onerror = reject;
+      document.head.appendChild(s);
+    });
+  }
+
+  /** Renders a trip response. Safe to call again with fresher data. */
+  function apply(data) {
+    const sig = data.trip.generatedAt + '|' + data.photos.length + '|' + JSON.stringify(data.photos).length;
+    if (sig === state.dataSig) return;
+    state.dataSig = sig;
+
+    const currentId = state.viewerIndex >= 0 ? state.list[state.viewerIndex].id : null;
+    state.trip = data.trip;
+    state.photos = data.photos || [];
+
+    const days = new Set(state.photos.map(p => p.date).filter(Boolean));
+    if (state.day !== 'all' && !days.has(state.day)) state.day = 'all';
+
+    renderTripInfo();
+    renderDays();
+    filter();
+    screen.hide();
+
+    if (currentId) {
+      const i = state.list.findIndex(p => p.id === currentId);
+      if (i >= 0) { state.viewerIndex = i; showPhoto(i); }
+      else closeViewer();
+    } else if (!applyHash.done) {
+      applyHash.done = true;
+      applyHash();
+    }
+  }
+
+  // ------------------------------------------------------------------
+  // Header / day pills
+  // ------------------------------------------------------------------
+
+  function renderTripInfo() {
+    const t = state.trip;
+    document.title = t.title || CFG.siteTitle || 'Family Photos';
+    $$('.trip-title').forEach(el => { el.textContent = t.title; });
+    $$('.trip-count').forEach(el => { el.textContent = t.count + (t.count === 1 ? ' photo' : ' photos'); });
+
+    const a = parseLocal(t.start);
+    const b = parseLocal(t.end);
+    let range = '';
+    if (a && b) range = t.start === t.end ? fmtFull.format(a) : fmtShortDay.format(a) + ' – ' + fmtFull.format(b);
+    $('.trip-sub').textContent = [t.count + ' photos', range].filter(Boolean).join(' · ');
+  }
+
+  function renderDays() {
+    const dates = Array.from(new Set(state.photos.map(p => p.date).filter(Boolean))).sort();
+    const html = dates.length < 2 ? '' :
+      '<button type="button" class="pill" data-day="all">All</button>' +
+      dates.map(d => {
+        const n = dayNumber(d);
+        return '<button type="button" class="pill" data-day="' + esc(d) + '">Day ' + n +
+          '<small>' + esc(fmtShortDay.format(parseLocal(d))) + '</small></button>';
+      }).join('');
+    $$('.days').forEach(el => { el.innerHTML = html; });
+    updateDayPills();
+  }
+
+  function updateDayPills() {
+    $$('.pill').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.day === state.day)));
+  }
+
+  document.addEventListener('click', e => {
+    const pill = e.target.closest('.pill');
+    if (!pill) return;
+    state.day = pill.dataset.day;
+    updateDayPills();
+    filter();
+    $('#gallery-pane').scrollTop = 0;
+    pill.scrollIntoView({ inline: 'nearest', block: 'nearest' });
+  });
+
+  function filter() {
+    state.list = state.day === 'all' ? state.photos.slice() : state.photos.filter(p => p.date === state.day);
+    renderGrid();
+    renderFilmstrip();
+    renderMap(true);
+  }
+
+  // ------------------------------------------------------------------
+  // Gallery grid: landscape full width (3:2), portrait pairs (3:4 each),
+  // a lone portrait full width (4:5). Built from the known dimensions, so
+  // nothing jumps while images load.
+  // ------------------------------------------------------------------
+
+  let tileObserver = null;
+
+  function renderGrid() {
+    const grid = $('#grid');
+    const list = state.list;
+    const width = grid.clientWidth || window.innerWidth;
+    const full = sizeFor(width);
+    const half = sizeFor(width / 2);
+    const showDays = state.day === 'all' && state.trip.start !== state.trip.end;
+    const frag = document.createDocumentFragment();
+
+    let prevDate = null;
+    let prevPlace = null;
+
+    const tile = (p, i, cls, w) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'tile ' + cls;
+      b.dataset.i = i;
+      b.dataset.id = p.id;
+      const showPlace = p.place && p.place !== prevPlace;
+      prevPlace = p.place || prevPlace;
+      b.setAttribute('aria-label', [p.place, p.caption].filter(Boolean).join('. ') || 'Photo ' + (i + 1));
+      b.innerHTML = '<img alt="" loading="lazy" decoding="async">' +
+        '<div class="ov">' +
+        (showPlace ? '<span class="t-place">' + esc(p.place) + '</span>' : '') +
+        (p.caption ? '<span class="t-cap">' + esc(p.caption) + '</span>' : '') +
+        '</div>';
+      const img = b.firstChild;
+      loadImg(img, p, w, () => b.classList.add('broken'));
+      if (p.w && p.h && cls === '' && p.w / p.h > 2) {
+        b.style.aspectRatio = Math.min(p.w / p.h, 2.4).toFixed(3); // panoramas: crop less
+      }
+      return b;
+    };
+
+    let i = 0;
+    while (i < list.length) {
+      const p = list[i];
+      if (showDays && p.date !== prevDate) {
+        const h = document.createElement('div');
+        h.className = 'day-head';
+        const d = parseLocal(p.date);
+        h.innerHTML = p.date
+          ? '<strong>Day ' + dayNumber(p.date) + '</strong><span>' + esc(fmtDay.format(d)) + '</span>'
+          : '<strong>Date unknown</strong>';
+        frag.appendChild(h);
+        prevDate = p.date;
+        prevPlace = null; // repeat the place name at the start of each day
+      }
+
+      const next = list[i + 1];
+      if (orientation(p) === 'portrait') {
+        if (next && orientation(next) === 'portrait' && (!showDays || next.date === p.date)) {
+          const row = document.createElement('div');
+          row.className = 'row';
+          row.appendChild(tile(p, i, 'r-portrait', half));
+          row.appendChild(tile(next, i + 1, 'r-portrait', half));
+          frag.appendChild(row);
+          i += 2;
+          continue;
+        }
+        frag.appendChild(tile(p, i, 'r-solo', full));
+      } else {
+        frag.appendChild(tile(p, i, '', full));
+      }
+      i++;
+    }
+
+    grid.replaceChildren(frag);
+
+    const pinned = list.filter(p => p.lat != null).length;
+    const noPin = list.length - pinned;
+    $('.grid-foot').textContent = list.length
+      ? (noPin ? noPin + (noPin === 1 ? ' photo has' : ' photos have') + ' no location, so ' + (noPin === 1 ? 'it isn’t' : 'they aren’t') + ' on the map.' : '')
+      : 'No photos in this trip yet.';
+
+    observeTiles();
+  }
+
+  $('#grid').addEventListener('click', e => {
+    const t = e.target.closest('.tile');
+    if (t) openViewer(+t.dataset.i);
+  });
+
+  // Track the photo at the top of the gallery and mark it on the map.
+  function observeTiles() {
+    if (tileObserver) tileObserver.disconnect();
+    if (!('IntersectionObserver' in window)) return;
+    const visible = new Map();
+    tileObserver = new IntersectionObserver(entries => {
+      entries.forEach(en => {
+        if (en.isIntersecting) visible.set(en.target, en.boundingClientRect.top);
+        else visible.delete(en.target);
+      });
+      let best = null;
+      let bestTop = Infinity;
+      visible.forEach((top, el) => {
+        const r = el.getBoundingClientRect();
+        if (r.top < bestTop) { bestTop = r.top; best = el; }
+      });
+      if (best) setActive(best.dataset.id, true);
+    }, { root: $('#gallery-pane'), threshold: 0.6 });
+    $$('.tile').forEach(t => tileObserver.observe(t));
+  }
+
+  function setActive(id, fromScroll) {
+    if (id === state.activeId) return;
+    state.activeId = id;
+    $$('.tile.is-active, .film.is-active').forEach(el => el.classList.remove('is-active'));
+    const p = state.photos.find(x => x.id === id);
+    if (!p || p.lat == null) { hereRing.remove(); return; }
+    hereRing.setLatLng([p.lat, p.lng]).addTo(map);
+    if (fromScroll && state.mode === 'split' && Date.now() - state.lastMapTouch > 4000) {
+      const ll = L.latLng(p.lat, p.lng);
+      if (!map.getBounds().pad(-0.15).contains(ll)) map.panTo(ll, { animate: true });
+    }
+  }
+
+  // ------------------------------------------------------------------
+  // Filmstrip (map mode)
+  // ------------------------------------------------------------------
+
+  function renderFilmstrip() {
+    const strip = $('#filmstrip');
+    const w = sizeFor(76);
+    strip.replaceChildren(...state.list.map((p, i) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'film';
+      b.dataset.i = i;
+      b.setAttribute('aria-label', p.place || 'Photo ' + (i + 1));
+      const img = document.createElement('img');
+      img.alt = '';
+      img.loading = 'lazy';
+      img.decoding = 'async';
+      loadImg(img, p, w);
+      b.appendChild(img);
+      return b;
+    }));
+  }
+
+  $('#filmstrip').addEventListener('click', e => {
+    const b = e.target.closest('.film');
+    if (b) openViewer(+b.dataset.i);
+  });
+
+  // ------------------------------------------------------------------
+  // Main map
+  // ------------------------------------------------------------------
+
+  const TILE_URL = 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
+  const TILE_ATTR = '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors';
+  const finePointer = window.matchMedia('(hover: hover) and (pointer: fine)').matches;
+
+  const map = L.map('map', { zoomControl: false, worldCopyJump: true, tap: false })
+    .setView([20, 0], 2);
+  L.tileLayer(TILE_URL, { maxZoom: 19, attribution: TILE_ATTR }).addTo(map);
+  if (finePointer) L.control.zoom({ position: 'bottomright' }).addTo(map);
+  map.attributionControl.setPrefix('<a href="https://leafletjs.com">Leaflet</a>');
+  ['mousedown', 'touchstart', 'wheel'].forEach(ev =>
+    map.getContainer().addEventListener(ev, () => { state.lastMapTouch = Date.now(); }, { passive: true }));
+
+  const clusters = L.markerClusterGroup({
+    maxClusterRadius: 36,
+    showCoverageOnHover: false,
+    spiderfyOnMaxZoom: true,
+    iconCreateFunction: c => L.divIcon({
+      html: '<div class="cluster">' + c.getChildCount() + '</div>',
+      className: 'cluster-icon',
+      iconSize: [40, 40],
+    }),
+  }).addTo(map);
+  let routeLayer = L.layerGroup().addTo(map);
+  const hereRing = L.circleMarker([0, 0], {
+    radius: 20, color: '#2f7de1', weight: 3, fillColor: '#2f7de1', fillOpacity: 0.15,
+    interactive: false, className: 'here-ring',
+  });
+
+  function pinIcon(manual) {
+    return L.divIcon({
+      html: '<span class="pin"></span>',
+      className: 'pin-icon' + (manual ? ' pin-manual' : ''),
+      iconSize: [30, 40],
+      iconAnchor: [15, 36],
+    });
+  }
+
+  function renderMap(fit) {
+    clusters.clearLayers();
+    routeLayer.clearLayers();
+    hereRing.remove();
+    state.activeId = null;
+
+    const pinned = [];
+    state.list.forEach((p, i) => {
+      if (p.lat == null) return;
+      pinned.push(p);
+      const m = L.marker([p.lat, p.lng], {
+        icon: pinIcon(p.gps === 'manual'),
+        title: p.place || '',
+        keyboard: true,
+        riseOnHover: true,
+      });
+      // Tapping a pin opens the photo directly: no small popups.
+      m.on('click', () => openViewer(i));
+      clusters.addLayer(m);
+    });
+
+    drawRoute(pinned);
+
+    const note = $('.map-note');
+    if (!pinned.length) {
+      note.textContent = state.list.length ? 'None of these photos have a location.' : '';
+      note.hidden = !state.list.length;
+    } else {
+      note.hidden = true;
+    }
+
+    if (fit && pinned.length) fitMap(pinned);
+  }
+
+  /** Dashed line in time order, broken at overnight gaps and long journeys. */
+  function drawRoute(pinned) {
+    const segments = [];
+    let seg = [];
+    let prev = null;
+    pinned.forEach(p => {
+      if (prev) {
+        const a = parseLocal(prev.takenAt);
+        const b = parseLocal(p.takenAt);
+        const gapH = a && b ? (b - a) / 36e5 : 0;
+        if (gapH > 8 || distanceKm(prev, p) > 300) {
+          if (seg.length > 1) segments.push(seg);
+          seg = [];
+        }
+      }
+      const last = seg[seg.length - 1];
+      if (!last || last[0] !== p.lat || last[1] !== p.lng) seg.push([p.lat, p.lng]);
+      prev = p;
+    });
+    if (seg.length > 1) segments.push(seg);
+
+    segments.forEach(s => {
+      L.polyline(s, {
+        color: '#2f7de1', weight: 3, opacity: 0.8, dashArray: '6 9', lineCap: 'round',
+        interactive: false,
+      }).addTo(routeLayer);
+    });
+  }
+
+  function fitMap(pinned) {
+    pinned = pinned || state.list.filter(p => p.lat != null);
+    if (!pinned.length) return;
+    const bounds = L.latLngBounds(pinned.map(p => [p.lat, p.lng]));
+    const top = state.mode === 'map' ? 110 : 56;
+    const bottom = state.mode === 'map' ? 190 : 24;
+    map.fitBounds(bounds, {
+      paddingTopLeft: [30, top], paddingBottomRight: [30, bottom], maxZoom: 15, animate: false,
+    });
+  }
+
+  // ------------------------------------------------------------------
+  // Mode switcher
+  // ------------------------------------------------------------------
+
+  function setMode(mode, refit) {
+    state.mode = mode;
+    store.set('pm_mode', mode);
+    document.body.classList.remove('mode-split', 'mode-photos', 'mode-map');
+    document.body.classList.add('mode-' + mode);
+    $$('#modes button').forEach(b => b.setAttribute('aria-selected', String(b.dataset.mode === mode)));
+    if (mode !== 'photos') {
+      requestAnimationFrame(() => {
+        map.invalidateSize();
+        if (refit) fitMap();
+      });
+    }
+  }
+
+  $('#modes').addEventListener('click', e => {
+    const b = e.target.closest('button[data-mode]');
+    if (b && b.dataset.mode !== state.mode) setMode(b.dataset.mode, true);
+  });
+
+  // ------------------------------------------------------------------
+  // Viewer
+  // ------------------------------------------------------------------
+
+  const viewer = $('#viewer');
+  const vImg = $('.v-img');
+  let vmap = null;
+  let vmarker = null;
+  let mapExpanded = false;
+  let showToken = 0;
+
+  function ensureViewerMap() {
+    if (vmap) return;
+    vmap = L.map('vmap', {
+      zoomControl: false, attributionControl: true, dragging: false, touchZoom: false,
+      scrollWheelZoom: false, doubleClickZoom: false, boxZoom: false, keyboard: false, tap: false,
+    });
+    vmap.attributionControl.setPrefix(false);
+    L.tileLayer(TILE_URL, { maxZoom: 19, attribution: TILE_ATTR }).addTo(vmap);
+    vmarker = L.marker([0, 0], { icon: pinIcon(false), interactive: false }).addTo(vmap);
+  }
+
+  function setMapInteractive(on) {
+    ['dragging', 'touchZoom', 'scrollWheelZoom', 'doubleClickZoom'].forEach(h => {
+      if (on) vmap[h].enable(); else vmap[h].disable();
+    });
+  }
+
+  function openViewer(i) {
+    if (i < 0 || i >= state.list.length) return;
+    const wasOpen = !viewer.hidden;
+    viewer.hidden = false;
+    document.body.classList.add('viewer-open');
+    ensureViewerMap();
+    state.viewerIndex = i;
+    showPhoto(i);
+    const hash = '#p=' + encodeURIComponent(state.list[i].id);
+    if (!wasOpen) {
+      history.pushState({ viewer: true }, '', hash);
+      state.viewerPushed = true;
+    } else {
+      history.replaceState(history.state, '', hash);
+    }
+    $('.v-close').focus({ preventScroll: true });
+  }
+
+  function closeViewer() {
+    if (viewer.hidden) return;
+    viewer.hidden = true;
+    document.body.classList.remove('viewer-open');
+    const p = state.list[state.viewerIndex];
+    state.viewerIndex = -1;
+    if (p) {
+      setActive(p.id, false);
+      const tile = $('.tile[data-id="' + CSS.escape(p.id) + '"]');
+      if (tile && state.mode !== 'map') tile.scrollIntoView({ block: 'nearest' });
+    }
+  }
+
+  // Back button closes the viewer instead of leaving the site.
+  window.addEventListener('popstate', () => {
+    if (!viewer.hidden) {
+      state.viewerPushed = false;
+      closeViewer();
+    } else {
+      applyHash();
+    }
+  });
+
+  function requestClose() {
+    if (state.viewerPushed) history.back(); // popstate closes it
+    else {
+      history.replaceState(null, '', location.pathname + location.search);
+      closeViewer();
+    }
+  }
+
+  /** Opens #p=<id> links. A landing page with a hash gets a plain entry behind it. */
+  function applyHash() {
+    const m = /^#p=(.+)$/.exec(location.hash);
+    if (!m) return;
+    const id = decodeURIComponent(m[1]);
+    let i = state.list.findIndex(p => p.id === id);
+    if (i < 0 && state.day !== 'all') {
+      state.day = 'all';
+      updateDayPills();
+      filter();
+      i = state.list.findIndex(p => p.id === id);
+    }
+    if (i < 0) return;
+    history.replaceState(null, '', location.pathname + location.search);
+    openViewer(i);
+  }
+
+  function showPhoto(i) {
+    const p = state.list[i];
+    const token = ++showToken;
+    const n = state.list.length;
+
+    $('.v-count').textContent = (i + 1) + ' / ' + n;
+    $('.v-prev').disabled = i === 0;
+    $('.v-next').disabled = i === n - 1;
+
+    // Text
+    const d = parseLocal(p.takenAt);
+    $('.v-place').textContent = p.place || (p.lat != null ? 'Unnamed place' : 'Location unknown');
+    $('.v-date').textContent = d ? fmtFull.format(d) + ' · ' + fmtTime.format(d) : 'Date unknown';
+    $('.v-region').textContent = p.region && p.region !== p.place ? p.region : '';
+    $('.v-caption').textContent = p.caption || '';
+    $('.v-download').href = downloadUrl(p);
+    const gm = $('.v-gmaps');
+    gm.hidden = p.lat == null;
+    if (p.lat != null) gm.href = 'https://www.google.com/maps/search/?api=1&query=' + p.lat + ',' + p.lng;
+    vImg.alt = [p.place, p.caption].filter(Boolean).join('. ');
+
+    // Photo: show the grid-size copy at once, swap in the large one when ready.
+    const grid = sizeFor(window.innerWidth);
+    const big = sizeFor(Math.min(window.innerWidth, 1400) * (window.innerWidth >= 900 ? 1 : 1.2));
+    vImg.classList.remove('dragging');
+    vImg.style.transform = '';
+    vImg.style.opacity = '1';
+    vImg.src = imgUrl(p, Math.min(grid, 1200));
+    const hi = new Image();
+    hi.onload = () => { if (token === showToken) vImg.src = hi.src; };
+    hi.onerror = () => {
+      const alt = new Image();
+      alt.onload = () => { if (token === showToken) vImg.src = alt.src; };
+      alt.src = imgUrlAlt(p, big);
+    };
+    hi.src = imgUrl(p, Math.max(big, 1600));
+
+    // Preload neighbours so swiping feels instant.
+    [i - 1, i + 1].forEach(j => {
+      if (state.list[j]) { const im = new Image(); im.src = imgUrl(state.list[j], Math.min(grid, 1200)); }
+    });
+
+    viewer.classList.toggle('no-gps', p.lat == null);
+    viewer.classList.toggle('is-portrait', orientation(p) === 'portrait');
+    layoutViewer();
+
+    if (p.lat != null) {
+      vmarker.setIcon(pinIcon(p.gps === 'manual'));
+      vmarker.setLatLng([p.lat, p.lng]);
+      vmap.invalidateSize();
+      const z = vmap._loaded ? Math.max(vmap.getZoom(), 14) : 15;
+      vmap.setView([p.lat, p.lng], z, { animate: !!vmap._loaded });
+    }
+  }
+
+  /**
+   * Phone layout. Landscape: the photo spans the width and the live map fills
+   * everything below the details. Portrait: the photo takes the space, the
+   * map is a compact bar with an Expand toggle.
+   */
+  function layoutViewer() {
+    if (viewer.hidden) return;
+    const box = $('.v-photo');
+    const wrap = $('.v-map-wrap');
+    const wide = window.innerWidth >= 900;
+    const p = state.list[state.viewerIndex];
+    if (!p) return;
+
+    if (wide) {
+      box.style.height = '';
+      wrap.style.height = '';
+    } else {
+      const vw = viewer.clientWidth;
+      const vh = viewer.clientHeight;
+      const infoH = $('.v-info').offsetHeight;
+      const ratio = p.w && p.h ? p.w / p.h : 1.5;
+      const portrait = orientation(p) === 'portrait';
+      const noGps = p.lat == null;
+      let photoH;
+      let mapH;
+
+      if (noGps) {
+        mapH = 56;
+        photoH = Math.min(vw / ratio, vh - infoH - mapH);
+      } else if (portrait) {
+        mapH = mapExpanded ? Math.round(vh * 0.45) : 120;
+        photoH = Math.min(vw / ratio, vh - infoH - mapH);
+      } else {
+        photoH = Math.min(vw / ratio, vh * 0.6);
+        mapH = vh - infoH - photoH;
+        if (mapH < 140) { photoH = Math.max(160, photoH - (140 - mapH)); }
+      }
+      box.style.height = Math.max(160, Math.round(photoH)) + 'px';
+      wrap.style.height = noGps ? mapH + 'px' : '';
+    }
+
+    const btn = $('.v-expand');
+    const portrait = orientation(p) === 'portrait';
+    btn.hidden = wide || !portrait;
+    btn.textContent = mapExpanded ? 'Shrink map' : 'Expand map';
+    setMapInteractive(wide || mapExpanded || !portrait);
+    requestAnimationFrame(() => vmap && vmap.invalidateSize());
+  }
+
+  $('.v-expand').addEventListener('click', () => {
+    mapExpanded = !mapExpanded;
+    layoutViewer();
+    const p = state.list[state.viewerIndex];
+    if (p && p.lat != null) setTimeout(() => vmap.panTo([p.lat, p.lng]), 60);
+  });
+
+  function step(delta) {
+    const j = state.viewerIndex + delta;
+    if (j < 0 || j >= state.list.length) {
+      vImg.style.transform = '';
+      return;
+    }
+    state.viewerIndex = j;
+    showPhoto(j);
+    history.replaceState(history.state, '', '#p=' + encodeURIComponent(state.list[j].id));
+  }
+
+  $('.v-close').addEventListener('click', requestClose);
+  $('.v-prev').addEventListener('click', () => step(-1));
+  $('.v-next').addEventListener('click', () => step(1));
+
+  $('.v-share').addEventListener('click', async () => {
+    const p = state.list[state.viewerIndex];
+    const url = location.origin + location.pathname + location.search + '#p=' + encodeURIComponent(p.id);
+    const title = [p.place, state.trip.title].filter(Boolean).join(' · ');
+    try {
+      if (navigator.share) { await navigator.share({ title, url }); return; }
+      await navigator.clipboard.writeText(url);
+      toast('Link copied');
+    } catch (e) {
+      if (e && e.name === 'AbortError') return;
+      prompt('Copy this link:', url);
+    }
+  });
+
+  document.addEventListener('keydown', e => {
+    if (viewer.hidden) return;
+    if (e.key === 'Escape') requestClose();
+    else if (e.key === 'ArrowLeft') step(-1);
+    else if (e.key === 'ArrowRight') step(1);
+  });
+
+  // Swipe left/right on the photo. Only the photo listens, so it never
+  // fights with dragging the map.
+  (function swipe() {
+    const box = $('.v-photo');
+    let x0 = 0, y0 = 0, dx = 0, tracking = false, horizontal = null;
+    box.addEventListener('touchstart', e => {
+      if (e.touches.length !== 1) { tracking = false; return; }
+      tracking = true;
+      horizontal = null;
+      x0 = e.touches[0].clientX;
+      y0 = e.touches[0].clientY;
+      dx = 0;
+      vImg.classList.add('dragging');
+    }, { passive: true });
+    box.addEventListener('touchmove', e => {
+      if (!tracking || e.touches.length !== 1) { tracking = false; return; }
+      dx = e.touches[0].clientX - x0;
+      const dy = e.touches[0].clientY - y0;
+      if (horizontal === null && (Math.abs(dx) > 8 || Math.abs(dy) > 8)) horizontal = Math.abs(dx) > Math.abs(dy);
+      if (horizontal) vImg.style.transform = 'translateX(' + dx + 'px)';
+    }, { passive: true });
+    const end = () => {
+      vImg.classList.remove('dragging');
+      if (tracking && horizontal && Math.abs(dx) > 50) step(dx < 0 ? 1 : -1);
+      else vImg.style.transform = '';
+      tracking = false;
+    };
+    box.addEventListener('touchend', end);
+    box.addEventListener('touchcancel', end);
+  })();
+
+  // ------------------------------------------------------------------
+  // Passcode / retry / resize
+  // ------------------------------------------------------------------
+
+  $('.passcode').addEventListener('submit', e => {
+    e.preventDefault();
+    const v = $('#passcode-input').value.trim();
+    if (!v) return;
+    store.set(keyName(), v);
+    screen.show('Loading photos…', '', { spin: true });
+    load();
+  });
+
+  $('.screen-retry').addEventListener('click', () => {
+    screen.show('Loading photos…', '', { spin: true });
+    load();
+  });
+
+  let resizeTimer = null;
+  let lastWidth = window.innerWidth;
+  window.addEventListener('resize', () => {
+    clearTimeout(resizeTimer);
+    resizeTimer = setTimeout(() => {
+      map.invalidateSize();
+      layoutViewer();
+      // Re-pick image sizes only when the width changes a lot (rotation, desktop resize).
+      if (state.trip && Math.abs(window.innerWidth - lastWidth) > 150) {
+        lastWidth = window.innerWidth;
+        renderGrid();
+      }
+    }, 150);
+  });
+
+  // ------------------------------------------------------------------
+  // Start
+  // ------------------------------------------------------------------
+
+  setMode(state.mode, false);
+  load();
+})();
