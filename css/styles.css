@@ -434,33 +434,20 @@ body.is-loading #modes { display: none; }
   position: fixed;
   inset: 0;
   z-index: 2000;
-  background: var(--bg);
-  display: flex;
-  flex-direction: column;
+  background: #000;
   overflow: hidden;
 }
 body.viewer-open #modes { display: none; }
 
-.v-top {
-  position: absolute;
-  top: calc(10px + var(--safe-t));
-  left: 10px; right: 10px;
-  display: flex;
-  justify-content: space-between;
-  z-index: 10;
-  pointer-events: none;
-}
-.v-top .chip { font-size: 15px; }
-.v-close { cursor: pointer; }
-
 .v-photo {
-  position: relative;
-  flex: none;
+  position: absolute;
+  inset: 0;
   background: #000;
   overflow: hidden;
   touch-action: pan-y pinch-zoom;
   user-select: none;
   -webkit-user-select: none;
+  cursor: pointer;
 }
 .v-img {
   display: block;
@@ -484,6 +471,7 @@ body.viewer-open #modes { display: none; }
   display: none;
   place-items: center;
   cursor: pointer;
+  z-index: 5;
 }
 .v-nav svg { width: 22px; height: 22px; }
 .v-prev { left: 12px; }
@@ -493,96 +481,111 @@ body.viewer-open #modes { display: none; }
   .v-nav { display: grid; }
 }
 
-.v-side {
-  flex: 1 1 auto;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
+/* Overlay: hidden until the photo is tapped */
+.v-top,
+.v-info {
+  position: absolute;
+  left: 0; right: 0;
+  z-index: 10;
+  color: #fff;
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity 0.22s ease, visibility 0s linear 0.22s;
+}
+#viewer.show-info .v-top,
+#viewer.show-info .v-info {
+  opacity: 1;
+  visibility: visible;
+  transition: opacity 0.22s ease, visibility 0s;
 }
 
-.v-info {
-  flex: none;
-  padding: 14px 16px 12px;
-  background: var(--panel);
-  max-height: 34vh;
-  overflow-y: auto;
-}
-.v-head {
+.v-top {
+  top: 0;
   display: flex;
-  align-items: baseline;
+  align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  padding: calc(10px + var(--safe-t)) 14px 36px 18px;
+  background: linear-gradient(to bottom, rgba(0, 0, 0, 0.5), rgba(0, 0, 0, 0));
+  pointer-events: none;
+}
+.v-top > * { pointer-events: auto; }
+.v-count {
+  font-size: 15px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.5);
+}
+.v-close {
+  display: grid;
+  place-items: center;
+  width: 44px; height: 44px;
+  margin-right: -6px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: #fff;
+  cursor: pointer;
+  filter: drop-shadow(0 1px 3px rgba(0, 0, 0, 0.5));
+}
+.v-close svg { width: 30px; height: 30px; }
+
+.v-info {
+  bottom: 0;
+  padding: 56px 16px calc(16px + var(--safe-b));
+  background: linear-gradient(to top,
+    rgba(0, 0, 0, 0.72) 0%, rgba(0, 0, 0, 0.5) 55%, rgba(0, 0, 0, 0));
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.45);
+  max-height: 70%;
+  overflow-y: auto;
 }
 .v-place {
   margin: 0;
-  font-size: 21px;
+  width: 100%;
+  font-size: 22px;
+  font-weight: 600;
   line-height: 1.25;
-  color: var(--accent-soft);
 }
-.v-date { flex: none; color: var(--text-2); font-size: 14px; }
-.v-region { margin: 3px 0 0; color: var(--text-3); font-size: 14px; }
-.v-region:empty { display: none; }
+.v-meta { margin: 4px 0 0; color: rgba(255, 255, 255, 0.78); font-size: 14px; }
 .v-caption { margin: 10px 0 0; font-size: 16px; line-height: 1.45; white-space: pre-line; }
 .v-caption:empty { display: none; }
 
 .v-actions {
   display: flex;
-  flex-wrap: wrap;
   gap: 8px;
-  margin-top: 12px;
+  margin-top: 14px;
 }
 .v-btn {
-  display: inline-block;
-  padding: 7px 12px;
-  border-radius: var(--radius-pill);
-  background: var(--bg-2);
-  color: var(--text-2);
-  border: 1px solid rgba(255, 255, 255, 0.07);
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  min-height: 44px;
+  padding: 6px 8px;
+  background: none;
+  color: #fff;
+  border: 0;
+  filter: drop-shadow(0 1px 3px rgba(0, 0, 0, 0.5));
   font-size: 13px;
   font-weight: 600;
+  line-height: 1.2;
   text-decoration: none;
+  text-shadow: none;
   cursor: pointer;
 }
+.v-btn svg {
+  width: 26px; height: 26px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
 
-.v-map-wrap {
-  position: relative;
-  flex: 1 1 auto;
-  min-height: 0;
-  background: #dfe6e2;
-}
-#vmap { position: absolute; inset: 0; }
-.v-expand {
-  position: absolute;
-  right: 10px; top: 10px;
-  z-index: 500;
-  cursor: pointer;
-  font-size: 14px;
-}
-.v-nomap {
-  position: absolute;
-  inset: 0;
-  margin: 0;
-  display: grid;
-  place-items: center;
-  background: var(--bg);
-  color: var(--text-3);
-  font-size: 14px;
-  z-index: 600;
-}
-#viewer.no-gps .v-expand,
-#viewer.no-gps #vmap { display: none; }
-#viewer:not(.no-gps) .v-nomap { display: none; }
-#viewer.no-gps .v-map-wrap { flex: none; height: 56px; }
-
-/* Desktop viewer: photo left, details and map right */
 @media (min-width: 900px) {
-  #viewer { flex-direction: row; }
-  .v-photo { flex: 1 1 auto; height: 100% !important; }
-  .v-side { flex: none; width: 380px; border-left: 1px solid rgba(255, 255, 255, 0.06); }
-  .v-info { max-height: 50vh; padding-top: 64px; }
-  .v-map-wrap { height: auto !important; flex: 1 1 auto; }
-  .v-expand { display: none; }
-  .v-top { left: 10px; right: 390px; }
+  .v-top { padding-left: 24px; padding-right: 20px; }
+  .v-info { padding: 72px 24px 24px; }
 }
 
 /* ---------- Screen (loading / passcode / error) ---------- */
@@ -853,3 +856,31 @@ body.intro-open #modes { display: none; }
   .intro-title { opacity: 1; transform: none; }
   .intro-rule { transform: none; }
 }
+
+/* ---------- Map / Satellite toggle ---------- */
+
+.basemap-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 12px 8px 10px;
+  border: 0;
+  border-radius: 999px;
+  background: rgba(250, 252, 248, 0.94);
+  color: #18202a;
+  font: 600 13px/1.2 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  box-shadow: 0 3px 12px rgba(0, 0, 0, 0.28);
+  cursor: pointer;
+}
+.basemap-btn::before {
+  content: "";
+  width: 18px;
+  height: 18px;
+  border-radius: 5px;
+  border: 1.5px solid rgba(0, 0, 0, 0.25);
+  background: linear-gradient(135deg, #e8e4d8 0 40%, #b9d7a8 40% 60%, #a8cbe6 60%);
+}
+.basemap-btn.to-satellite::before {
+  background: linear-gradient(135deg, #3d5a2e 0 35%, #6b7d4a 35% 55%, #2e4a63 55%);
+}
+.leaflet-control.basemap-btn { margin: 10px; }

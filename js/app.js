@@ -509,13 +509,11 @@
   // Main map
   // ------------------------------------------------------------------
 
-  const TILE_URL = 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
-  const TILE_ATTR = '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors';
   const finePointer = window.matchMedia('(hover: hover) and (pointer: fine)').matches;
 
   const map = L.map('map', { zoomControl: false, worldCopyJump: true, tap: false })
     .setView([20, 0], 2);
-  L.tileLayer(TILE_URL, { maxZoom: 19, attribution: TILE_ATTR }).addTo(map);
+  PhotoMapBasemaps.attach(map, 'bottomleft'); // Map / Satellite toggle
   if (finePointer) L.control.zoom({ position: 'bottomright' }).addTo(map);
   map.attributionControl.setPrefix('<a href="https://leafletjs.com">Leaflet</a>');
   ['mousedown', 'touchstart', 'wheel'].forEach(ev =>
@@ -649,34 +647,14 @@
 
   const viewer = $('#viewer');
   const vImg = $('.v-img');
-  let vmap = null;
-  let vmarker = null;
-  let mapExpanded = false;
   let showToken = 0;
-
-  function ensureViewerMap() {
-    if (vmap) return;
-    vmap = L.map('vmap', {
-      zoomControl: false, attributionControl: true, dragging: false, touchZoom: false,
-      scrollWheelZoom: false, doubleClickZoom: false, boxZoom: false, keyboard: false, tap: false,
-    });
-    vmap.attributionControl.setPrefix(false);
-    L.tileLayer(TILE_URL, { maxZoom: 19, attribution: TILE_ATTR }).addTo(vmap);
-    vmarker = L.marker([0, 0], { icon: pinIcon(false), interactive: false }).addTo(vmap);
-  }
-
-  function setMapInteractive(on) {
-    ['dragging', 'touchZoom', 'scrollWheelZoom', 'doubleClickZoom'].forEach(h => {
-      if (on) vmap[h].enable(); else vmap[h].disable();
-    });
-  }
 
   function openViewer(i) {
     if (i < 0 || i >= state.list.length) return;
     const wasOpen = !viewer.hidden;
     viewer.hidden = false;
     document.body.classList.add('viewer-open');
-    ensureViewerMap();
+    if (!wasOpen) viewer.classList.remove('show-info');
     state.viewerIndex = i;
     showPhoto(i);
     const hash = '#p=' + encodeURIComponent(state.list[i].id);
@@ -749,8 +727,9 @@
     // Text
     const d = parseLocal(p.takenAt);
     $('.v-place').textContent = p.place || (p.lat != null ? 'Unnamed place' : 'Location unknown');
-    $('.v-date').textContent = d ? fmtFull.format(d) + ' · ' + fmtTime.format(d) : 'Date unknown';
-    $('.v-region').textContent = p.region && p.region !== p.place ? p.region : '';
+    const when = d ? fmtFull.format(d) + ', ' + fmtTime.format(d) : 'Date unknown';
+    const region = p.region && p.region !== p.place ? p.region : '';
+    $('.v-meta').textContent = region ? region + ', ' + when : when;
     $('.v-caption').textContent = p.caption || '';
     $('.v-download').href = downloadUrl(p);
     const gm = $('.v-gmaps');
@@ -779,74 +758,7 @@
       if (state.list[j]) { const im = new Image(); im.src = imgUrl(state.list[j], Math.min(grid, 1200)); }
     });
 
-    viewer.classList.toggle('no-gps', p.lat == null);
-    viewer.classList.toggle('is-portrait', orientation(p) === 'portrait');
-    layoutViewer();
-
-    if (p.lat != null) {
-      vmarker.setIcon(pinIcon(p.gps === 'manual'));
-      vmarker.setLatLng([p.lat, p.lng]);
-      vmap.invalidateSize();
-      const z = vmap._loaded ? Math.max(vmap.getZoom(), 14) : 15;
-      vmap.setView([p.lat, p.lng], z, { animate: !!vmap._loaded });
-    }
   }
-
-  /**
-   * Phone layout. Landscape: the photo spans the width and the live map fills
-   * everything below the details. Portrait: the photo takes the space, the
-   * map is a compact bar with an Expand toggle.
-   */
-  function layoutViewer() {
-    if (viewer.hidden) return;
-    const box = $('.v-photo');
-    const wrap = $('.v-map-wrap');
-    const wide = window.innerWidth >= 900;
-    const p = state.list[state.viewerIndex];
-    if (!p) return;
-
-    if (wide) {
-      box.style.height = '';
-      wrap.style.height = '';
-    } else {
-      const vw = viewer.clientWidth;
-      const vh = viewer.clientHeight;
-      const infoH = $('.v-info').offsetHeight;
-      const ratio = p.w && p.h ? p.w / p.h : 1.5;
-      const portrait = orientation(p) === 'portrait';
-      const noGps = p.lat == null;
-      let photoH;
-      let mapH;
-
-      if (noGps) {
-        mapH = 56;
-        photoH = Math.min(vw / ratio, vh - infoH - mapH);
-      } else if (portrait) {
-        mapH = mapExpanded ? Math.round(vh * 0.45) : 120;
-        photoH = Math.min(vw / ratio, vh - infoH - mapH);
-      } else {
-        photoH = Math.min(vw / ratio, vh * 0.6);
-        mapH = vh - infoH - photoH;
-        if (mapH < 140) { photoH = Math.max(160, photoH - (140 - mapH)); }
-      }
-      box.style.height = Math.max(160, Math.round(photoH)) + 'px';
-      wrap.style.height = noGps ? mapH + 'px' : '';
-    }
-
-    const btn = $('.v-expand');
-    const portrait = orientation(p) === 'portrait';
-    btn.hidden = wide || !portrait;
-    btn.textContent = mapExpanded ? 'Shrink map' : 'Expand map';
-    setMapInteractive(wide || mapExpanded || !portrait);
-    requestAnimationFrame(() => vmap && vmap.invalidateSize());
-  }
-
-  $('.v-expand').addEventListener('click', () => {
-    mapExpanded = !mapExpanded;
-    layoutViewer();
-    const p = state.list[state.viewerIndex];
-    if (p && p.lat != null) setTimeout(() => vmap.panTo([p.lat, p.lng]), 60);
-  });
 
   function step(delta) {
     const j = state.viewerIndex + delta;
@@ -858,6 +770,14 @@
     showPhoto(j);
     history.replaceState(history.state, '', '#p=' + encodeURIComponent(state.list[j].id));
   }
+
+  // Tap the photo to show or hide the details overlay.
+  let lastSwipe = 0;
+  viewer.addEventListener('click', e => {
+    if (e.target.closest('a, button, .v-info')) return;
+    if (Date.now() - lastSwipe < 400) return;
+    viewer.classList.toggle('show-info');
+  });
 
   $('.v-close').addEventListener('click', requestClose);
   $('.v-prev').addEventListener('click', () => step(-1));
@@ -907,6 +827,7 @@
     }, { passive: true });
     const end = () => {
       vImg.classList.remove('dragging');
+      if (tracking && horizontal) lastSwipe = Date.now();
       if (tracking && horizontal && Math.abs(dx) > 50) step(dx < 0 ? 1 : -1);
       else vImg.style.transform = '';
       tracking = false;
@@ -939,7 +860,6 @@
     clearTimeout(resizeTimer);
     resizeTimer = setTimeout(() => {
       map.invalidateSize();
-      layoutViewer();
       // Re-pick image sizes only when the width changes a lot (rotation, desktop resize).
       if (state.trip && Math.abs(window.innerWidth - lastWidth) > 150) {
         lastWidth = window.innerWidth;

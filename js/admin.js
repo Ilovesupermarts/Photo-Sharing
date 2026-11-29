@@ -828,9 +828,7 @@
 
     if (!pickMap) {
       pickMap = L.map('pick-map', { zoomControl: true }).setView([20, 0], 2);
-      L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
-        maxZoom: 19, attribution: '&copy; OpenStreetMap contributors',
-      }).addTo(pickMap);
+      PhotoMapBasemaps.attach(pickMap, 'bottomleft'); // satellite helps find the exact spot
       pickMap.attributionControl.setPrefix(false);
       refLayer = L.layerGroup().addTo(pickMap);
       pickMap.on('click', e => setPick(e.latlng.lat, e.latlng.lng));
