@@ -234,7 +234,7 @@
       if (p.hidden) badges.push('<span class="a-badge b-hidden">Hidden</span>');
       if (p.lat == null) badges.push('<span class="a-badge b-nopin">No pin</span>');
       else if (p.gps === 'manual') badges.push('<span class="a-badge b-typed">Typed pin</span>');
-      b.innerHTML = '<img alt="" loading="lazy" decoding="async">' +
+      b.innerHTML = '<img alt="" loading="lazy" decoding="async" draggable="false">' +
         '<span class="a-mark"></span>' +
         '<span class="a-badges">' + badges.join('') + '</span>' +
         '<div class="ov"><span class="t-place">' + esc(p.place || p.name) + '</span>' +
@@ -262,6 +262,11 @@
         h.innerHTML = d
           ? '<strong>' + esc(dayLabel(p.date).split(' – ')[0]) + '</strong><span>' + esc(fmtDay.format(d)) + '</span>'
           : '<strong>Date unknown</strong>';
+        const sel = document.createElement('button');
+        sel.type = 'button';
+        sel.className = 'a-text-btn a-day-sel';
+        sel.dataset.date = p.date || '';
+        h.appendChild(sel);
         frag.appendChild(h);
         prevDate = p.date;
       }
@@ -285,41 +290,225 @@
     grid.replaceChildren(frag);
     $('#a-empty').hidden = list.length > 0;
 
-    const allSelected = list.length > 0 && list.every(p => state.selected.has(p.id));
-    $('#select-all').textContent = allSelected ? 'Select none' : 'Select all';
+    syncSelection();
+  }
+
+  // ------------------------------------------------------------------
+  // Selecting
+  //  - tap the circle (or, once something is selected, the photo)
+  //  - press and hold a photo, then drag: selects every photo in between,
+  //    scrolling when you reach the top or bottom of the screen
+  //  - press and hold a photo while others are selected: selects the run
+  //    from the last photo you tapped to this one
+  //  - on a computer: click and drag, or shift-click for a run
+  //  - "Select day" on each day heading, "Same place" in the bar
+  // ------------------------------------------------------------------
+
+  let anchorId = null;     // last photo tapped: one end of a run
+  let suppressUntil = 0;   // ignore the click that follows a hold or drag
+
+  function dayIds(date) {
+    return shown().filter(p => (p.date || '') === date).map(p => p.id);
+  }
+
+  function syncSelection() {
+    $$('#a-grid .a-tile').forEach(t => {
+      const on = state.selected.has(t.dataset.id);
+      t.classList.toggle('is-selected', on);
+      t.setAttribute('aria-pressed', String(on));
+    });
+    const list = shown();
+    $('#select-all').textContent = list.length && list.every(p => state.selected.has(p.id)) ? 'Select none' : 'Select all';
+    $$('#a-grid .a-day-sel').forEach(b => {
+      const ids = dayIds(b.dataset.date);
+      b.textContent = ids.length && ids.every(id => state.selected.has(id)) ? 'Deselect day' : 'Select day';
+    });
     renderBar();
   }
 
-  // Tap the circle to select. Tap the photo to open it full screen, except
-  // while something is selected: then a tap selects, like Google Photos.
+  /** Ids from one photo to another, inclusive, in the order shown. */
+  function rangeIds(fromId, toId) {
+    const ids = shown().map(p => p.id);
+    let a = ids.indexOf(fromId);
+    let b = ids.indexOf(toId);
+    if (b === -1) return [];
+    if (a === -1) return [toId];
+    if (a > b) [a, b] = [b, a];
+    return ids.slice(a, b + 1);
+  }
+
+  function toggleSelect(id) {
+    if (state.selected.has(id)) state.selected.delete(id); else state.selected.add(id);
+    anchorId = id;
+    syncSelection();
+  }
+
   $('#a-grid').addEventListener('click', e => {
+    if (Date.now() < suppressUntil) { e.preventDefault(); return; }
+    const day = e.target.closest('.a-day-sel');
+    if (day) {
+      const ids = dayIds(day.dataset.date);
+      const all = ids.every(id => state.selected.has(id));
+      ids.forEach(id => { if (all) state.selected.delete(id); else state.selected.add(id); });
+      syncSelection();
+      return;
+    }
     const t = e.target.closest('.a-tile');
     if (!t) return;
     const id = t.dataset.id;
-    if (!e.target.closest('.a-mark') && state.selected.size === 0) {
+    if (e.shiftKey && anchorId) {
+      rangeIds(anchorId, id).forEach(x => state.selected.add(x));
+      anchorId = id;
+      syncSelection();
+      return;
+    }
+    if (!e.target.closest('.a-mark') && state.selected.size === 0 && !e.shiftKey) {
       openPreview(id);
       return;
     }
     toggleSelect(id);
   });
 
-  function toggleSelect(id) {
-    if (state.selected.has(id)) state.selected.delete(id); else state.selected.add(id);
-    const t = $('.a-tile[data-id="' + CSS.escape(id) + '"]');
-    if (t) {
-      t.classList.toggle('is-selected', state.selected.has(id));
-      t.setAttribute('aria-pressed', String(state.selected.has(id)));
-    }
-    const list = shown();
-    $('#select-all').textContent = list.length && list.every(p => state.selected.has(p.id)) ? 'Select none' : 'Select all';
-    renderBar();
+  // No long-press menu or image drag on the photos.
+  $('#a-grid').addEventListener('contextmenu', e => { if (e.target.closest('.a-tile')) e.preventDefault(); });
+  $('#a-grid').addEventListener('dragstart', e => e.preventDefault());
+
+  const HOLD_MS = 450;
+  const drag = { active: false, timer: 0, raf: 0, startId: null, lastId: null, add: true, base: null, x: 0, y: 0, x0: 0, y0: 0 };
+
+  function tileAt(x, y) {
+    const el = document.elementFromPoint(x, y);
+    return el && el.closest('#a-grid .a-tile');
   }
+
+  /** fromHold: a touch hold, which may extend a run from the last photo tapped. */
+  function beginDrag(id, fromHold) {
+    drag.active = true;
+    drag.base = new Set(state.selected);
+    drag.lastId = null;
+    if (fromHold && anchorId && anchorId !== id && state.selected.size && !state.selected.has(id)) {
+      drag.startId = anchorId;
+      drag.add = true;
+    } else {
+      drag.startId = id;
+      drag.add = !state.selected.has(id);
+    }
+    document.body.classList.add('a-dragging');
+    if (navigator.vibrate) safe(() => navigator.vibrate(15));
+    extendDrag(id);
+    drag.raf = requestAnimationFrame(autoScroll);
+  }
+
+  function extendDrag(id) {
+    if (!id || id === drag.lastId) return;
+    drag.lastId = id;
+    state.selected.clear();
+    drag.base.forEach(x => state.selected.add(x));
+    rangeIds(drag.startId, id).forEach(x => { if (drag.add) state.selected.add(x); else state.selected.delete(x); });
+    syncSelection();
+  }
+
+  function endDrag() {
+    clearTimeout(drag.timer);
+    if (!drag.active) return;
+    drag.active = false;
+    cancelAnimationFrame(drag.raf);
+    anchorId = drag.lastId || drag.startId;
+    suppressUntil = Date.now() + 500;
+    document.body.classList.remove('a-dragging');
+  }
+
+  function scroller() {
+    const b = document.body;
+    return b.scrollHeight > b.clientHeight + 1 && getComputedStyle(b).overflowY !== 'visible'
+      ? b : (document.scrollingElement || document.documentElement);
+  }
+
+  // Scroll while the finger or mouse is near the top or bottom edge.
+  function autoScroll() {
+    if (!drag.active) return;
+    const edge = 70;
+    const top = $('.a-head').getBoundingClientRect().bottom;
+    const bottom = $('#bar').hidden ? window.innerHeight : $('#bar').getBoundingClientRect().top;
+    let v = 0;
+    if (drag.y < top + edge) v = -Math.ceil((top + edge - drag.y) / 4);
+    else if (drag.y > bottom - edge) v = Math.ceil((drag.y - (bottom - edge)) / 4);
+    if (v) {
+      scroller().scrollBy(0, Math.max(-30, Math.min(30, v)));
+      const t = tileAt(drag.x, Math.max(top + 1, Math.min(bottom - 1, drag.y)));
+      if (t) extendDrag(t.dataset.id);
+    }
+    drag.raf = requestAnimationFrame(autoScroll);
+  }
+
+  // Touch: hold, then drag.
+  const grid = $('#a-grid');
+  grid.addEventListener('touchstart', e => {
+    clearTimeout(drag.timer);
+    if (e.touches.length !== 1) return;
+    const t = e.target.closest('.a-tile');
+    if (!t) return;
+    const touch = e.touches[0];
+    drag.x0 = drag.x = touch.clientX;
+    drag.y0 = drag.y = touch.clientY;
+    drag.timer = setTimeout(() => beginDrag(t.dataset.id, true), HOLD_MS);
+  }, { passive: true });
+
+  grid.addEventListener('touchmove', e => {
+    const touch = e.touches[0];
+    if (!drag.active) {
+      if (touch && Math.hypot(touch.clientX - drag.x0, touch.clientY - drag.y0) > 10) clearTimeout(drag.timer);
+      return;
+    }
+    e.preventDefault(); // drag selects instead of scrolling
+    drag.x = touch.clientX;
+    drag.y = touch.clientY;
+    const t = tileAt(drag.x, drag.y);
+    if (t) extendDrag(t.dataset.id);
+  }, { passive: false });
+
+  grid.addEventListener('touchend', e => {
+    if (drag.active && e.cancelable) e.preventDefault(); // no click after a hold
+    endDrag();
+  });
+  grid.addEventListener('touchcancel', endDrag);
+
+  // Mouse: press on a photo and drag onto another.
+  let mouseDown = null;
+  grid.addEventListener('mousedown', e => {
+    if (e.button !== 0 || e.shiftKey) return;
+    const t = e.target.closest('.a-tile');
+    if (!t) return;
+    mouseDown = { id: t.dataset.id, x: e.clientX, y: e.clientY };
+  });
+  window.addEventListener('mousemove', e => {
+    if (!mouseDown) return;
+    drag.x = e.clientX;
+    drag.y = e.clientY;
+    if (!drag.active) {
+      if (Math.hypot(e.clientX - mouseDown.x, e.clientY - mouseDown.y) < 8) return;
+      beginDrag(mouseDown.id, false);
+    }
+    const t = tileAt(e.clientX, e.clientY);
+    if (t) extendDrag(t.dataset.id);
+  });
+  window.addEventListener('mouseup', () => { mouseDown = null; endDrag(); });
 
   $('#select-all').addEventListener('click', () => {
     const list = shown();
     const allSelected = list.every(p => state.selected.has(p.id));
     list.forEach(p => { if (allSelected) state.selected.delete(p.id); else state.selected.add(p.id); });
-    render();
+    syncSelection();
+  });
+
+  // Add every shown photo with the same place name as one already selected.
+  $('#same-place').addEventListener('click', () => {
+    const places = new Set(selectedPhotos().map(p => p.place).filter(Boolean));
+    const before = state.selected.size;
+    shown().forEach(p => { if (places.has(p.place)) state.selected.add(p.id); });
+    syncSelection();
+    const added = state.selected.size - before;
+    toast(added ? 'Added ' + added + (added === 1 ? ' photo' : ' photos') : 'No other photos with the same place');
   });
 
   function selectedPhotos() {
@@ -332,9 +521,10 @@
     $('#sel-count').textContent = sel.length + (sel.length === 1 ? ' photo selected' : ' photos selected');
     $('#hide').disabled = !sel.some(p => !p.hidden);
     $('#unhide').disabled = !sel.some(p => p.hidden);
+    $('#same-place').disabled = !sel.some(p => p.place);
   }
 
-  $('#clear-sel').addEventListener('click', () => { state.selected.clear(); render(); });
+  $('#clear-sel').addEventListener('click', () => { state.selected.clear(); anchorId = null; syncSelection(); });
 
   // ------------------------------------------------------------------
   // Hide / unhide

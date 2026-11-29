@@ -332,3 +332,18 @@ input[type="search"] {
   background: var(--bg-2);
   color: var(--text);
 }
+
+/* Faster selecting */
+#a-grid .a-tile {
+  -webkit-touch-callout: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+#a-grid .a-tile img { -webkit-user-drag: none; }
+body.a-dragging { user-select: none; -webkit-user-select: none; cursor: grabbing; }
+#a-grid .day-head { align-items: center; padding-right: 10px; }
+.a-day-sel { margin-left: auto; font-size: 14px; }
+.a-tip { margin: 0; padding: 10px 14px 0; font-size: 13px; line-height: 1.4; color: var(--text-3); }
+@media (min-width: 900px) { .a-tip { max-width: 1100px; margin: 0 auto; } }
+.bar-links { display: flex; gap: 14px; }
+.a-text-btn:disabled { opacity: 0.4; cursor: default; }
