@@ -1,0 +1,786 @@
+/* Family Photo Map: admin page.
+ * Every change is checked by the Apps Script against ADMIN_PASSWORD, and
+ * written to the photo's Drive Description (place, pin) or the file's app
+ * data (hidden). Nothing is deleted from Drive. */
+(function () {
+  'use strict';
+
+  const CFG = window.PHOTO_MAP_CONFIG || {};
+  const params = new URLSearchParams(location.search);
+  const DEMO = params.has('demo');
+  const PW_KEY = 'pm_admin_pw';
+
+  const $ = (sel, root) => (root || document).querySelector(sel);
+  const $$ = (sel, root) => Array.from((root || document).querySelectorAll(sel));
+  const safe = fn => { try { return fn(); } catch (e) { return null; } };
+
+  const state = {
+    password: '',
+    trips: [],
+    trip: null,     // slug
+    data: null,     // { trip, photos }
+    day: 'all',
+    show: 'all',
+    selected: new Set(),
+  };
+
+  // ------------------------------------------------------------------
+  // Helpers
+  // ------------------------------------------------------------------
+
+  function esc(s) {
+    return String(s == null ? '' : s).replace(/[&<>"']/g, c => (
+      { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  }
+
+  function thumb(p) {
+    if (p.src) return p.src;
+    return 'https://drive.google.com/thumbnail?id=' + encodeURIComponent(p.id) + '&sz=w400';
+  }
+
+  function thumbAlt(p) {
+    if (p.src) return p.src;
+    return 'https://lh3.googleusercontent.com/d/' + encodeURIComponent(p.id) + '=w400';
+  }
+
+  function parseLocal(s) {
+    const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(s || '');
+    return m ? new Date(Date.UTC(+m[1], +m[2] - 1, +m[3])) : null;
+  }
+
+  const fmtMonth = new Intl.DateTimeFormat(undefined, { month: 'short', timeZone: 'UTC' });
+
+  function ordinal(n) {
+    const sfx = ['th', 'st', 'nd', 'rd'];
+    const v = n % 100;
+    return n + (sfx[(v - 20) % 10] || sfx[v] || sfx[0]);
+  }
+
+  function dayLabel(date) {
+    const d = parseLocal(date);
+    const start = parseLocal(state.data && state.data.trip.start);
+    if (!d || !start) return 'Date unknown';
+    const n = Math.round((d - start) / 864e5) + 1;
+    return 'Day ' + n + ' – ' + ordinal(d.getUTCDate()) + ' ' + fmtMonth.format(d) + ' ' + d.getUTCFullYear();
+  }
+
+  function toast(msg) {
+    const t = $('#toast');
+    t.textContent = msg;
+    t.hidden = false;
+    clearTimeout(toast.timer);
+    toast.timer = setTimeout(() => { t.hidden = true; }, 3200);
+  }
+
+  function busy(on, text) {
+    $('#busy').hidden = !on;
+    $('#busy-text').textContent = text || 'Working…';
+  }
+
+  // ------------------------------------------------------------------
+  // API. POST with a text/plain body, so the browser sends it without a
+  // CORS preflight (Apps Script can't answer one).
+  // ------------------------------------------------------------------
+
+  async function api(action, extra) {
+    if (DEMO) return demoApi(action, extra || {});
+    const body = Object.assign({ action: action, password: state.password, trip: state.trip }, extra || {});
+    const res = await fetch(CFG.apiUrl, { method: 'POST', body: JSON.stringify(body) });
+    const text = await res.text();
+    let data;
+    try { data = JSON.parse(text); } catch (e) {
+      throw new Error('The Apps Script didn’t answer with data. Deploy a new version of the updated script.');
+    }
+    if (data.error) {
+      const msgs = {
+        bad_password: 'Wrong password.',
+        admin_disabled: 'Admin is switched off. Set ADMIN_PASSWORD in the Apps Script, then deploy a new version.',
+        not_found: 'That trip isn’t in the script’s TRIPS list.',
+        bad_coordinates: 'Those coordinates aren’t valid.',
+        bad_action: 'The Apps Script is out of date. Paste the latest Code.gs and deploy a new version.',
+      };
+      const err = new Error(msgs[data.error] || ('Server error: ' + (data.message || data.error)));
+      err.code = data.error;
+      throw err;
+    }
+    return data;
+  }
+
+  // ------------------------------------------------------------------
+  // Sign in
+  // ------------------------------------------------------------------
+
+  async function signIn(pw, remember) {
+    state.password = pw;
+    const err = $('.a-login .a-error');
+    err.hidden = true;
+    busy(true, 'Signing in…');
+    try {
+      const r = await api('trips');
+      state.trips = r.trips || [];
+      if (remember) safe(() => localStorage.setItem(PW_KEY, pw));
+      else safe(() => sessionStorage.setItem(PW_KEY, pw));
+      $('#login').hidden = true;
+      $('#main').hidden = false;
+      renderTrips();
+      await loadTrip(params.get('trip') && state.trips.some(t => t.slug === params.get('trip'))
+        ? params.get('trip') : (state.trips[0] && state.trips[0].slug));
+    } catch (e) {
+      safe(() => localStorage.removeItem(PW_KEY));
+      safe(() => sessionStorage.removeItem(PW_KEY));
+      $('#login').hidden = false;
+      $('#main').hidden = true;
+      err.textContent = e.message;
+      err.hidden = false;
+    } finally {
+      busy(false);
+    }
+  }
+
+  $('.a-login form').addEventListener('submit', e => {
+    e.preventDefault();
+    signIn($('#pw').value, $('#remember').checked);
+  });
+
+  // ------------------------------------------------------------------
+  // Trip, filters, grid
+  // ------------------------------------------------------------------
+
+  function renderTrips() {
+    $('#trip-select').innerHTML = state.trips.map(t =>
+      '<option value="' + esc(t.slug) + '">' + esc(t.title || t.slug) + '</option>').join('');
+  }
+
+  $('#trip-select').addEventListener('change', e => loadTrip(e.target.value));
+
+  async function loadTrip(slug, keepView) {
+    if (!slug) return;
+    state.trip = slug;
+    $('#trip-select').value = slug;
+    if (!keepView) { state.day = 'all'; state.selected.clear(); }
+    const base = location.pathname.replace(/admin\.html$/, '');
+    $('#site-link').href = base + '?trip=' + encodeURIComponent(slug) + (DEMO ? '&demo=1' : '');
+    busy(true, 'Loading photos…');
+    try {
+      state.data = await api('list');
+      const opt = $('#trip-select option[value="' + CSS.escape(slug) + '"]');
+      if (opt && state.data.trip.title) opt.textContent = state.data.trip.title;
+      renderDays();
+      render();
+    } catch (e) {
+      toast(e.message);
+    } finally {
+      busy(false);
+    }
+  }
+
+  function renderDays() {
+    const dates = Array.from(new Set(state.data.photos.map(p => p.date).filter(Boolean))).sort();
+    if (state.day !== 'all' && dates.indexOf(state.day) === -1) state.day = 'all';
+    $('#day-select').innerHTML = '<option value="all">All days</option>' +
+      dates.map(d => '<option value="' + esc(d) + '">' + esc(dayLabel(d)) + '</option>').join('');
+    $('#day-select').value = state.day;
+  }
+
+  $('#day-select').addEventListener('change', e => { state.day = e.target.value; render(); });
+  $('#show-select').addEventListener('change', e => { state.show = e.target.value; render(); });
+
+  function shown() {
+    return state.data.photos.filter(p => {
+      if (state.day !== 'all' && p.date !== state.day) return false;
+      if (state.show === 'visible') return !p.hidden;
+      if (state.show === 'hidden') return p.hidden;
+      if (state.show === 'nopin') return p.lat == null;
+      return true;
+    });
+  }
+
+  function render() {
+    const list = shown();
+    const all = state.data.photos;
+    const hiddenCount = all.filter(p => p.hidden).length;
+    $('#summary').textContent = list.length + ' shown · ' + all.length + ' total' +
+      (hiddenCount ? ' · ' + hiddenCount + ' hidden' : '');
+
+    const grid = $('#a-grid');
+    const frag = document.createDocumentFragment();
+    let prevDate;
+    list.forEach(p => {
+      if (state.day === 'all' && p.date !== prevDate) {
+        const h = document.createElement('div');
+        h.className = 'a-day';
+        h.textContent = p.date ? dayLabel(p.date) : 'Date unknown';
+        frag.appendChild(h);
+        prevDate = p.date;
+      }
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'a-tile' + (p.hidden ? ' is-hidden' : '') + (state.selected.has(p.id) ? ' is-selected' : '');
+      b.dataset.id = p.id;
+      const badges = [];
+      if (p.hidden) badges.push('<span class="a-badge b-hidden">Hidden</span>');
+      if (p.lat == null) badges.push('<span class="a-badge b-nopin">No pin</span>');
+      else if (p.gps === 'manual') badges.push('<span class="a-badge b-typed">Typed pin</span>');
+      b.innerHTML = '<img alt="" loading="lazy" decoding="async">' +
+        '<span class="a-mark"></span>' +
+        '<span class="a-badges">' + badges.join('') + '</span>' +
+        '<span class="a-place">' + esc(p.place || p.name) + '</span>';
+      b.setAttribute('aria-pressed', String(state.selected.has(p.id)));
+      b.setAttribute('aria-label', (p.place || p.name) + (p.hidden ? ', hidden' : ''));
+      const img = b.querySelector('img');
+      img.onerror = () => { img.onerror = null; img.src = thumbAlt(p); };
+      img.src = thumb(p);
+      frag.appendChild(b);
+    });
+    grid.replaceChildren(frag);
+    $('#a-empty').hidden = list.length > 0;
+
+    const allSelected = list.length > 0 && list.every(p => state.selected.has(p.id));
+    $('#select-all').textContent = allSelected ? 'Select none' : 'Select all';
+    renderBar();
+  }
+
+  // Tap the circle to select. Tap the photo to open it full screen, except
+  // while something is selected: then a tap selects, like Google Photos.
+  $('#a-grid').addEventListener('click', e => {
+    const t = e.target.closest('.a-tile');
+    if (!t) return;
+    const id = t.dataset.id;
+    if (!e.target.closest('.a-mark') && state.selected.size === 0) {
+      openPreview(id);
+      return;
+    }
+    toggleSelect(id);
+  });
+
+  function toggleSelect(id) {
+    if (state.selected.has(id)) state.selected.delete(id); else state.selected.add(id);
+    const t = $('.a-tile[data-id="' + CSS.escape(id) + '"]');
+    if (t) {
+      t.classList.toggle('is-selected', state.selected.has(id));
+      t.setAttribute('aria-pressed', String(state.selected.has(id)));
+    }
+    const list = shown();
+    $('#select-all').textContent = list.length && list.every(p => state.selected.has(p.id)) ? 'Select none' : 'Select all';
+    renderBar();
+  }
+
+  $('#select-all').addEventListener('click', () => {
+    const list = shown();
+    const allSelected = list.every(p => state.selected.has(p.id));
+    list.forEach(p => { if (allSelected) state.selected.delete(p.id); else state.selected.add(p.id); });
+    render();
+  });
+
+  function selectedPhotos() {
+    return state.data.photos.filter(p => state.selected.has(p.id));
+  }
+
+  function renderBar() {
+    const sel = selectedPhotos();
+    $('#bar').hidden = sel.length === 0;
+    $('#sel-count').textContent = sel.length + (sel.length === 1 ? ' photo selected' : ' photos selected');
+    $('#hide').disabled = !sel.some(p => !p.hidden);
+    $('#unhide').disabled = !sel.some(p => p.hidden);
+  }
+
+  $('#clear-sel').addEventListener('click', () => { state.selected.clear(); render(); });
+
+  // ------------------------------------------------------------------
+  // Hide / unhide
+  // ------------------------------------------------------------------
+
+  /** Saves changes for the selection, or for onlyIds (keeping the selection). */
+  async function update(changes, doneText, onlyIds) {
+    const ids = onlyIds || Array.from(state.selected);
+    busy(true, 'Saving ' + ids.length + (ids.length === 1 ? ' photo…' : ' photos…'));
+    try {
+      const r = await api('update', Object.assign({ ids: ids }, changes));
+      const failed = (r.failed || []).length;
+      if (!onlyIds) state.selected.clear();
+      await loadTrip(state.trip, true);
+      toast(failed ? doneText + ' ' + r.updated + '. ' + failed + ' failed: ' + r.failed[0].error
+                   : doneText + ' ' + r.updated + (r.updated === 1 ? ' photo.' : ' photos.'));
+      return true;
+    } catch (e) {
+      toast(e.message);
+      return false;
+    } finally {
+      busy(false);
+    }
+  }
+
+  $('#hide').addEventListener('click', () => update({ hide: true }, 'Hidden'));
+  $('#unhide').addEventListener('click', () => update({ hide: false }, 'Back on the site:'));
+
+  // ------------------------------------------------------------------
+  // Full-screen preview: swipe between photos, tap to zoom
+  // ------------------------------------------------------------------
+
+  const pv = { open: false, pushed: false, list: [], i: 0, token: 0, zoomed: false, lastTouch: 0 };
+  const pvStage = $('.pv-stage');
+  const pvImg = $('.pv-img');
+  const fmtFull = new Intl.DateTimeFormat(undefined, {
+    day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit', timeZone: 'UTC',
+  });
+
+  function bigUrl(p) {
+    if (p.src) return p.src;
+    return 'https://drive.google.com/thumbnail?id=' + encodeURIComponent(p.id) + '&sz=w2000';
+  }
+
+  function bigUrlAlt(p) {
+    if (p.src) return p.src;
+    return 'https://lh3.googleusercontent.com/d/' + encodeURIComponent(p.id) + '=w2000';
+  }
+
+  function openPreview(id) {
+    pv.list = shown();
+    pv.i = pv.list.findIndex(p => p.id === id);
+    if (pv.i < 0) return;
+    $('#preview').hidden = false;
+    document.body.classList.add('pv-open');
+    if (!pv.open) {
+      history.pushState({ preview: true }, ''); // Back closes the preview
+      pv.pushed = true;
+    }
+    pv.open = true;
+    showPreview();
+  }
+
+  function closePreview(fromBack) {
+    if (!pv.open) return;
+    pv.open = false;
+    setZoom(false);
+    $('#preview').hidden = true;
+    document.body.classList.remove('pv-open');
+    if (!fromBack && pv.pushed) { pv.pushed = false; history.back(); }
+    const t = $('.a-tile[data-id="' + CSS.escape((pv.list[pv.i] || {}).id || '') + '"]');
+    if (t) t.scrollIntoView({ block: 'nearest' });
+  }
+
+  window.addEventListener('popstate', () => {
+    if (pv.open) { pv.pushed = false; closePreview(true); }
+  });
+
+  function showPreview() {
+    const p = pv.list[pv.i];
+    if (!p) { closePreview(); return; }
+    const token = ++pv.token;
+    setZoom(false);
+
+    $('.pv-count').textContent = (pv.i + 1) + ' / ' + pv.list.length;
+    $('.pv-prev').disabled = pv.i === 0;
+    $('.pv-next').disabled = pv.i === pv.list.length - 1;
+    $('.pv-place').textContent = p.place || 'No place name';
+    const d = p.takenAt ? new Date(Date.UTC(+p.takenAt.slice(0, 4), +p.takenAt.slice(5, 7) - 1,
+      +p.takenAt.slice(8, 10), +p.takenAt.slice(11, 13), +p.takenAt.slice(14, 16))) : null;
+    $('.pv-date').textContent = d ? fmtFull.format(d) : 'Date unknown';
+    const meta = [p.name];
+    if (p.hidden) meta.push('Hidden from the site');
+    if (p.lat == null) meta.push('No location');
+    else if (p.gps === 'manual') meta.push('Typed pin');
+    $('.pv-meta').textContent = meta.join(' · ');
+    $('.pv-meta').classList.toggle('is-hidden', !!p.hidden);
+    $('.pv-caption').textContent = p.caption || '';
+    $('.pv-hide').textContent = p.hidden ? 'Put back on site' : 'Hide from site';
+    $('.pv-hide').classList.toggle('a-primary', !p.hidden);
+    $('.pv-hide').classList.toggle('a-secondary', !!p.hidden);
+    updatePreviewSelect();
+
+    // Small copy first (already loaded in the grid), then the large one.
+    pvImg.style.transform = '';
+    pvImg.src = thumb(p);
+    const hi = new Image();
+    hi.onload = () => { if (token === pv.token) pvImg.src = hi.src; };
+    hi.onerror = () => {
+      const alt = new Image();
+      alt.onload = () => { if (token === pv.token) pvImg.src = alt.src; };
+      alt.src = bigUrlAlt(p);
+    };
+    hi.src = bigUrl(p);
+    [pv.i - 1, pv.i + 1].forEach(j => {
+      if (pv.list[j]) { const im = new Image(); im.src = bigUrl(pv.list[j]); }
+    });
+  }
+
+  function updatePreviewSelect() {
+    const p = pv.list[pv.i];
+    const on = !!p && state.selected.has(p.id);
+    $('.pv-select').textContent = on ? 'Selected ✓' : 'Select';
+    $('.pv-select').classList.toggle('is-on', on);
+  }
+
+  function stepPreview(delta) {
+    const j = pv.i + delta;
+    if (j < 0 || j >= pv.list.length) { pvImg.style.transform = ''; return; }
+    pv.i = j;
+    showPreview();
+  }
+
+  // Tap to zoom in on that spot; tap again to fit the screen.
+  function setZoom(on, x, y) {
+    pv.zoomed = on;
+    pvStage.classList.toggle('zoomed', on);
+    if (!on) {
+      pvImg.style.width = '';
+      pvImg.style.height = '';
+      pvImg.style.margin = '';
+      return;
+    }
+    const W = pvStage.clientWidth;
+    const H = pvStage.clientHeight;
+    const r = (pvImg.naturalWidth || 3) / (pvImg.naturalHeight || 2);
+    const dispW = Math.min(W, H * r);
+    const dispH = dispW / r;
+    const fx = Math.min(1, Math.max(0, (x - (W - dispW) / 2) / dispW));
+    const fy = Math.min(1, Math.max(0, (y - (H - dispH) / 2) / dispH));
+    const zw = dispW * 2.5;
+    const zh = dispH * 2.5;
+    pvImg.style.width = zw + 'px';
+    pvImg.style.height = zh + 'px';
+    pvImg.style.margin = Math.max(0, (H - zh) / 2) + 'px ' + Math.max(0, (W - zw) / 2) + 'px';
+    pvStage.scrollLeft = fx * zw - W / 2;
+    pvStage.scrollTop = fy * zh - H / 2;
+  }
+
+  function toggleZoomAt(clientX, clientY) {
+    const rect = pvStage.getBoundingClientRect();
+    if (pv.zoomed) setZoom(false);
+    else setZoom(true, clientX - rect.left, clientY - rect.top);
+  }
+
+  // Mouse clicks (desktop). Touch taps are handled below, and the click a
+  // touch produces afterwards is ignored.
+  pvStage.addEventListener('click', e => {
+    if (Date.now() - pv.lastTouch < 600) return;
+    toggleZoomAt(e.clientX, e.clientY);
+  });
+
+  (function touch() {
+    let x0 = 0, y0 = 0, dx = 0, dy = 0, t0 = 0, active = false, multi = false, horizontal = null;
+    pvStage.addEventListener('touchstart', e => {
+      if (e.touches.length !== 1) { multi = true; return; }
+      active = true;
+      multi = false;
+      horizontal = null;
+      x0 = e.touches[0].clientX;
+      y0 = e.touches[0].clientY;
+      dx = 0; dy = 0;
+      t0 = Date.now();
+      if (!pv.zoomed) pvImg.classList.add('dragging');
+    }, { passive: true });
+    pvStage.addEventListener('touchmove', e => {
+      if (!active || e.touches.length !== 1) { multi = true; return; }
+      dx = e.touches[0].clientX - x0;
+      dy = e.touches[0].clientY - y0;
+      if (horizontal === null && (Math.abs(dx) > 8 || Math.abs(dy) > 8)) horizontal = Math.abs(dx) > Math.abs(dy);
+      // While zoomed, dragging scrolls around the photo instead of swiping.
+      if (horizontal && !pv.zoomed) pvImg.style.transform = 'translateX(' + dx + 'px)';
+    }, { passive: true });
+    const end = () => {
+      if (!active) return;
+      active = false;
+      pv.lastTouch = Date.now();
+      pvImg.classList.remove('dragging');
+      const moved = Math.abs(dx) > 10 || Math.abs(dy) > 10;
+      if (!multi && !moved && Date.now() - t0 < 400) {
+        toggleZoomAt(x0, y0); // a tap
+      } else if (!pv.zoomed && horizontal && !multi && Math.abs(dx) > 50) {
+        stepPreview(dx < 0 ? 1 : -1);
+      } else {
+        pvImg.style.transform = '';
+      }
+    };
+    pvStage.addEventListener('touchend', end);
+    pvStage.addEventListener('touchcancel', () => { active = false; pvImg.style.transform = ''; pvImg.classList.remove('dragging'); });
+  })();
+
+  $('.pv-close').addEventListener('click', () => closePreview());
+  $('.pv-prev').addEventListener('click', () => stepPreview(-1));
+  $('.pv-next').addEventListener('click', () => stepPreview(1));
+  document.addEventListener('keydown', e => {
+    if (!pv.open) return;
+    if (e.key === 'Escape') closePreview();
+    else if (e.key === 'ArrowLeft') stepPreview(-1);
+    else if (e.key === 'ArrowRight') stepPreview(1);
+  });
+
+  $('.pv-select').addEventListener('click', () => {
+    const p = pv.list[pv.i];
+    if (!p) return;
+    toggleSelect(p.id);
+    updatePreviewSelect();
+  });
+
+  $('.pv-hide').addEventListener('click', async () => {
+    const p = pv.list[pv.i];
+    if (!p) return;
+    const ok = await update({ hide: !p.hidden }, p.hidden ? 'Back on the site:' : 'Hidden', [p.id]);
+    if (!ok || !pv.open) return;
+    // Reload the list; if the photo dropped out of the current filter, show the next one.
+    pv.list = shown();
+    const i = pv.list.findIndex(x => x.id === p.id);
+    pv.i = i >= 0 ? i : Math.min(pv.i, pv.list.length - 1);
+    if (pv.i < 0) closePreview(); else showPreview();
+  });
+
+  // ------------------------------------------------------------------
+  // Edit location sheet
+  // ------------------------------------------------------------------
+
+  let pickMap = null;
+  let pickMarker = null;
+  let refLayer = null;
+
+  function radio(name) {
+    const r = $('input[name="' + name + '"]:checked');
+    return r ? r.value : 'keep';
+  }
+
+  function parseCoords(s) {
+    const bits = String(s || '').replace('@', '').split(',');
+    if (bits.length !== 2) return null;
+    const lat = parseFloat(bits[0]);
+    const lng = parseFloat(bits[1]);
+    if (!isFinite(lat) || !isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180) return null;
+    return { lat: lat, lng: lng };
+  }
+
+  function syncSheet() {
+    $('#place-input').disabled = radio('place') !== 'set';
+    const pinOn = radio('pin') === 'set';
+    $('#pin-box').classList.toggle('is-off', !pinOn);
+    if (pinOn && pickMap) setTimeout(() => pickMap.invalidateSize(), 50);
+  }
+
+  $$('#sheet input[type="radio"]').forEach(r => r.addEventListener('change', () => {
+    syncSheet();
+    if (r.name === 'place' && r.value === 'set') $('#place-input').focus();
+  }));
+
+  function setPick(lat, lng, fromInput) {
+    if (!pickMarker) {
+      pickMarker = L.marker([lat, lng], {
+        icon: L.divIcon({ html: '<span class="pin"></span>', className: 'pin-icon pin-manual', iconSize: [30, 40], iconAnchor: [15, 36] }),
+      }).addTo(pickMap);
+    } else {
+      pickMarker.setLatLng([lat, lng]);
+    }
+    if (!fromInput) $('#coords-input').value = lat.toFixed(6) + ', ' + lng.toFixed(6);
+  }
+
+  function openSheet() {
+    const sel = selectedPhotos();
+    if (!sel.length) return;
+    $('#sheet-title').textContent = 'Edit location of ' + sel.length + (sel.length === 1 ? ' photo' : ' photos');
+    $$('#sheet input[value="keep"]').forEach(r => { r.checked = true; });
+    const places = Array.from(new Set(sel.map(p => p.place)));
+    $('#place-input').value = places.length === 1 ? (places[0] || '') : '';
+    $('#coords-input').value = '';
+    searchToken++;
+    searchResults = [];
+    renderPlaceResults();
+    placeStatus('');
+    $('.sheet-error').hidden = true;
+    $('#sheet').hidden = false;
+    syncSheet();
+
+    if (!pickMap) {
+      pickMap = L.map('pick-map', { zoomControl: true }).setView([20, 0], 2);
+      L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+        maxZoom: 19, attribution: '&copy; OpenStreetMap contributors',
+      }).addTo(pickMap);
+      pickMap.attributionControl.setPrefix(false);
+      refLayer = L.layerGroup().addTo(pickMap);
+      pickMap.on('click', e => setPick(e.latlng.lat, e.latlng.lng));
+    }
+    if (pickMarker) { pickMarker.remove(); pickMarker = null; }
+
+    // Show where the selected photos (or, failing that, the trip) are now.
+    refLayer.clearLayers();
+    let pts = sel.filter(p => p.lat != null).map(p => [p.lat, p.lng]);
+    sel.filter(p => p.lat != null).forEach(p => {
+      L.marker([p.lat, p.lng], {
+        icon: L.divIcon({ html: '<div class="ref-dot"></div>', className: '', iconSize: [18, 18], iconAnchor: [9, 9] }),
+        interactive: false,
+      }).addTo(refLayer);
+    });
+    if (!pts.length) pts = state.data.photos.filter(p => p.lat != null).map(p => [p.lat, p.lng]);
+    setTimeout(() => {
+      pickMap.invalidateSize();
+      if (pts.length) pickMap.fitBounds(pts, { padding: [30, 30], maxZoom: 16 });
+    }, 60);
+  }
+
+  $('#coords-input').addEventListener('input', e => {
+    const c = parseCoords(e.target.value);
+    if (c && pickMap) {
+      setPick(c.lat, c.lng, true);
+      pickMap.setView([c.lat, c.lng], Math.max(pickMap.getZoom(), 15));
+    }
+  });
+
+  // ------------------------------------------------------------------
+  // Place search: typing a name finds it (Google geocoder via the script)
+  // and drops the pin on the best match, like Google Maps.
+  // ------------------------------------------------------------------
+
+  let searchTimer = null;
+  let searchToken = 0;
+  let searchResults = [];
+
+  function placeStatus(text) {
+    const el = $('#place-status');
+    el.textContent = text || '';
+    el.hidden = !text;
+  }
+
+  /** Favour results near this trip's photos. */
+  function tripBias() {
+    const pts = state.data.photos.filter(p => p.lat != null);
+    if (!pts.length) return null;
+    const lats = pts.map(p => p.lat);
+    const lngs = pts.map(p => p.lng);
+    const pad = 0.5;
+    return {
+      s: Math.max(-90, Math.min.apply(null, lats) - pad),
+      w: Math.max(-180, Math.min.apply(null, lngs) - pad),
+      n: Math.min(90, Math.max.apply(null, lats) + pad),
+      e: Math.min(180, Math.max.apply(null, lngs) + pad),
+    };
+  }
+
+  function usePlaceResult(i) {
+    const r = searchResults[i];
+    if (!r) return;
+    const pinSet = $('input[name="pin"][value="set"]');
+    if (!pinSet.checked) { pinSet.checked = true; syncSheet(); }
+    setPick(r.lat, r.lng);
+    pickMap.setView([r.lat, r.lng], 16);
+    setTimeout(() => pickMap.invalidateSize(), 60);
+    $$('.place-result').forEach((b, j) => b.classList.toggle('is-on', j === i));
+    placeStatus('Pinned: ' + r.address + '. Not right? Tap another match below, or tap the map.');
+  }
+
+  function renderPlaceResults() {
+    $('#place-results').innerHTML = searchResults.length < 2 ? '' :
+      '<p class="place-also">Matches (tap to choose)</p>' +
+      searchResults.map((r, i) =>
+        '<button type="button" class="place-result" data-i="' + i + '"><strong>' + esc(r.name) +
+        '</strong><span>' + esc(r.address) + '</span></button>').join('');
+  }
+
+  async function searchPlace() {
+    const q = $('#place-input').value.trim();
+    const token = ++searchToken;
+    if (q.length < 3) { searchResults = []; renderPlaceResults(); placeStatus(''); return; }
+    placeStatus('Searching for “' + q + '”…');
+    try {
+      const r = await api('search', { query: q, bias: tripBias() });
+      if (token !== searchToken) return; // a newer search is running
+      searchResults = r.results || [];
+      renderPlaceResults();
+      if (searchResults.length) usePlaceResult(0);
+      else placeStatus('No match found. Try adding the city, e.g. “' + q + ', Kyoto”, or tap the map to place the pin.');
+    } catch (e) {
+      if (token !== searchToken) return;
+      placeStatus(e.code === 'bad_action'
+        ? 'Place search needs the latest Apps Script. Update the App file and deploy a new version.'
+        : 'Search failed: ' + e.message);
+    }
+  }
+
+  $('#place-input').addEventListener('input', () => {
+    clearTimeout(searchTimer);
+    searchTimer = setTimeout(searchPlace, 700);
+  });
+  $('#place-input').addEventListener('keydown', e => {
+    if (e.key === 'Enter') { e.preventDefault(); clearTimeout(searchTimer); searchPlace(); }
+  });
+  $('#place-results').addEventListener('click', e => {
+    const b = e.target.closest('.place-result');
+    if (b) usePlaceResult(+b.dataset.i);
+  });
+
+  function closeSheet() { $('#sheet').hidden = true; }
+
+  $('#edit-loc').addEventListener('click', openSheet);
+  $('#sheet-cancel').addEventListener('click', closeSheet);
+  $('#sheet').addEventListener('click', e => { if (e.target.id === 'sheet') closeSheet(); });
+
+  $('#sheet-save').addEventListener('click', async () => {
+    const err = $('.sheet-error');
+    err.hidden = true;
+    const placeMode = radio('place');
+    const pinMode = radio('pin');
+    const changes = { place: { mode: placeMode }, pin: { mode: pinMode } };
+
+    if (placeMode === 'set') {
+      const v = $('#place-input').value.trim();
+      if (!v) { err.textContent = 'Type a place name, or pick “Keep as is”.'; err.hidden = false; return; }
+      changes.place.value = v;
+    }
+    if (pinMode === 'set') {
+      const c = parseCoords($('#coords-input').value);
+      if (!c) { err.textContent = 'Tap the map to drop a pin, or paste coordinates like 35.0116, 135.7681.'; err.hidden = false; return; }
+      changes.pin.lat = c.lat;
+      changes.pin.lng = c.lng;
+    }
+    if (placeMode === 'keep' && pinMode === 'keep') { closeSheet(); return; }
+
+    closeSheet();
+    await update(changes, 'Updated');
+  });
+
+  // ------------------------------------------------------------------
+  // Demo mode (?demo=1): works on the sample trip in memory.
+  // ------------------------------------------------------------------
+
+  let demoData = null;
+  async function demoApi(action, extra) {
+    if (!demoData) {
+      await new Promise((resolve, reject) => {
+        const s = document.createElement('script');
+        s.src = 'js/demo.js';
+        s.onload = resolve;
+        s.onerror = reject;
+        document.head.appendChild(s);
+      });
+      demoData = JSON.parse(JSON.stringify(window.PHOTO_MAP_DEMO));
+      demoData.photos.forEach(p => { p.hidden = false; });
+    }
+    if (action === 'trips') return { trips: [{ slug: 'demo', title: demoData.trip.title }] };
+    if (action === 'list') return JSON.parse(JSON.stringify(demoData));
+    if (action === 'search') {
+      const q = String(extra.query || '').toLowerCase();
+      const places = [
+        { name: 'Hōshakuzan Kōzen-ji', address: 'Hōshakuzan Kōzen-ji, Kurashiki, Okayama, Japan', lat: 34.5960, lng: 133.7720 },
+        { name: 'Kōzen-ji', address: 'Kōzen-ji, Sendai, Miyagi, Japan', lat: 38.2580, lng: 140.8650 },
+        { name: 'Kiyomizu-dera', address: 'Kiyomizu-dera, Higashiyama Ward, Kyoto, Japan', lat: 34.9949, lng: 135.7850 },
+      ];
+      const norm = t => t.toLowerCase().normalize('NFD').replace(/[^a-z ]/g, '');
+      const words = norm(q).split(' ').filter(w => w.length >= 4);
+      return { results: places.filter(p => words.some(w => norm(p.address).replace(/ /g, '').indexOf(w) !== -1)) };
+    }
+    if (action === 'update') {
+      extra.ids.forEach(id => {
+        const p = demoData.photos.find(x => x.id === id);
+        if (!p) return;
+        if (extra.hide === true || extra.hide === false) p.hidden = extra.hide;
+        if (extra.place && extra.place.mode === 'set') p.place = extra.place.value;
+        if (extra.pin && extra.pin.mode === 'set') { p.lat = extra.pin.lat; p.lng = extra.pin.lng; p.gps = 'manual'; }
+        if (extra.pin && extra.pin.mode === 'clear' && p.gps === 'manual') { p.lat = null; p.lng = null; p.gps = null; }
+      });
+      return { updated: extra.ids.length, failed: [] };
+    }
+    return {};
+  }
+
+  // ------------------------------------------------------------------
+  // Start: reuse a remembered password.
+  // ------------------------------------------------------------------
+
+  const saved = DEMO ? 'demo' : (safe(() => sessionStorage.getItem(PW_KEY)) || safe(() => localStorage.getItem(PW_KEY)));
+  if (saved) signIn(saved, !!safe(() => localStorage.getItem(PW_KEY)));
+})();
