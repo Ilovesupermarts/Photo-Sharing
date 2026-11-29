@@ -301,7 +301,7 @@
   //  - press and hold a photo while others are selected: selects the run
   //    from the last photo you tapped to this one
   //  - on a computer: click and drag, or shift-click for a run
-  //  - "Select day" on each day heading, "Same place" in the bar
+  //  - "Select day" on each day heading
   // ------------------------------------------------------------------
 
   let anchorId = null;     // last photo tapped: one end of a run
@@ -501,14 +501,31 @@
     syncSelection();
   });
 
-  // Add every shown photo with the same place name as one already selected.
-  $('#same-place').addEventListener('click', () => {
-    const places = new Set(selectedPhotos().map(p => p.place).filter(Boolean));
-    const before = state.selected.size;
-    shown().forEach(p => { if (places.has(p.place)) state.selected.add(p.id); });
-    syncSelection();
-    const added = state.selected.size - before;
-    toast(added ? 'Added ' + added + (added === 1 ? ' photo' : ' photos') : 'No other photos with the same place');
+  // Copy pin: the selected photos with no pin take the location of the one
+  // selected photo that has one (and its typed place name, if it has one).
+  $('#copy-pin').addEventListener('click', async () => {
+    const sel = selectedPhotos();
+    const targets = sel.filter(p => p.lat == null);
+    const sources = sel.filter(p => p.lat != null);
+    const key = p => p.lat.toFixed(5) + ',' + p.lng.toFixed(5);
+    const pins = new Set(sources.map(key));
+    if (!targets.length) { toast('Select some photos marked “No pin” too.'); return; }
+    if (!sources.length) { toast('Also select one photo that has a location to copy.'); return; }
+    if (pins.size > 1) {
+      toast('Select just one photo with a location (' + sources.length + ' are selected).');
+      return;
+    }
+    const src = sources[0];
+    const name = src.place || src.name;
+    const n = targets.length;
+    if (!confirm('Give ' + n + (n === 1 ? ' photo' : ' photos') + ' with no pin the location of “' + name + '”?')) return;
+    const changes = { pin: { mode: 'set', lat: src.lat, lng: src.lng }, place: { mode: 'keep' } };
+    if (src.typedPlace) changes.place = { mode: 'set', value: src.typedPlace };
+    if (await update(changes, 'Pin copied to', targets.map(p => p.id))) {
+      state.selected.clear();
+      anchorId = null;
+      syncSelection();
+    }
   });
 
   function selectedPhotos() {
@@ -521,7 +538,7 @@
     $('#sel-count').textContent = sel.length + (sel.length === 1 ? ' photo selected' : ' photos selected');
     $('#hide').disabled = !sel.some(p => !p.hidden);
     $('#unhide').disabled = !sel.some(p => p.hidden);
-    $('#same-place').disabled = !sel.some(p => p.place);
+    $('#copy-pin').disabled = !(sel.some(p => p.lat == null) && sel.some(p => p.lat != null));
   }
 
   $('#clear-sel').addEventListener('click', () => { state.selected.clear(); anchorId = null; syncSelection(); });
@@ -1006,7 +1023,7 @@
         const p = demoData.photos.find(x => x.id === id);
         if (!p) return;
         if (extra.hide === true || extra.hide === false) p.hidden = extra.hide;
-        if (extra.place && extra.place.mode === 'set') p.place = extra.place.value;
+        if (extra.place && extra.place.mode === 'set') { p.place = extra.place.value; p.typedPlace = extra.place.value; }
         if (extra.pin && extra.pin.mode === 'set') { p.lat = extra.pin.lat; p.lng = extra.pin.lng; p.gps = 'manual'; }
         if (extra.pin && extra.pin.mode === 'clear' && p.gps === 'manual') { p.lat = null; p.lng = null; p.gps = null; }
       });

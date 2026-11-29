@@ -10,7 +10,7 @@
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
         integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="">
   <link rel="stylesheet" href="css/styles.css?v=12">
-  <link rel="stylesheet" href="css/admin.css?v=12">
+  <link rel="stylesheet" href="css/admin.css?v=13">
 </head>
 <body class="admin">
 
@@ -49,7 +49,7 @@
       </div>
     </header>
 
-    <p class="a-tip">Tip: press and hold a photo, then drag across others to select them all (on a computer, click and drag, or shift-click). Each day has a <b>Select day</b> button.</p>
+    <p class="a-tip">Tip: press and hold a photo, then drag across others to select them all (on a computer, click and drag, or shift-click). Each day has a <b>Select day</b> button. To fix photos with no pin, select them plus one photo that has a location, then tap <b>Copy pin</b>.</p>
     <div id="a-grid"></div>
     <p id="a-empty" hidden>No photos match.</p>
   </div>
@@ -59,7 +59,7 @@
     <div class="bar-top">
       <strong id="sel-count"></strong>
       <span class="bar-links">
-        <button type="button" id="same-place" class="a-text-btn">+ Same place</button>
+        <button type="button" id="copy-pin" class="a-text-btn" title="Give the selected No pin photos the location of the selected photo that has one">Copy pin</button>
         <button type="button" id="clear-sel" class="a-text-btn">Clear</button>
       </span>
     </div>
@@ -141,6 +141,6 @@
           integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
   <script src="js/basemaps.js?v=12"></script>
   <script src="js/config.js?v=12"></script>
-  <script src="js/admin.js?v=12"></script>
+  <script src="js/admin.js?v=13"></script>
 </body>
 </html>
