@@ -10,4 +10,8 @@ window.PHOTO_MAP_CONFIG = {
 
   // Browser tab title when no trip is loaded.
   siteTitle: 'Family Photos',
+
+  // Scrolling photo intro before the site (edit Intro/title.txt, subtitle.txt,
+  // photos.txt). Set to false to turn it off. Add ?nointro to a link to skip it.
+  intro: true,
 };

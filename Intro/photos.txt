@@ -1,0 +1,8 @@
+# Intro photos, shown top to bottom in this order.
+# One file per line, relative to the Intro folder. Lines starting with # are ignored.
+# Tip: resize big camera files to about 2400px on the long side so the intro loads fast.
+web/01.jpg
+web/02.jpg
+web/03.jpg
+web/04.jpg
+web/05.jpg

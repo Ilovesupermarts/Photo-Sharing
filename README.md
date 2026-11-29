@@ -74,6 +74,22 @@ Edit a photo's **Description** in Drive (file details panel):
 Manual pins show in purple. Captions appear on the site within 10 minutes. To
 see them at once, run `clearTripCache` in the script editor.
 
+## Scrolling intro
+
+Before the site opens, visitors scroll through full-screen photos while the
+title and story appear word by word. To change it, edit the files in `Intro/`:
+
+| File | What it holds |
+|---|---|
+| `Intro/title.txt` | The big title |
+| `Intro/subtitle.txt` | The story text. Each sentence gets its own screen. |
+| `Intro/photos.txt` | Which photos to show, one per line, top to bottom |
+
+Resize new photos to about 2400px on the long side so the intro loads quickly
+(the ones in `Intro/web/` are resized copies). Add `?nointro` to a link to skip
+the intro, or set `intro: false` in `js/config.js` to turn it off. Links to a
+single photo always skip it.
+
 ## Features
 
 - **Map:** a pin for every photo, numbered clusters where many photos were
