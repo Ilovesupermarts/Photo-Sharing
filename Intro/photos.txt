@@ -1,8 +1,13 @@
 # Intro photos, shown top to bottom in this order.
 # One file per line, relative to the Intro folder. Lines starting with # are ignored.
-# Tip: resize big camera files to about 2400px on the long side so the intro loads fast.
+# Made with select.html: each "# from:" line names the original photo of the copy below it.
+# from: CII09094.jpeg
 web/01.jpg
+# from: CII08738.JPG
 web/02.jpg
+# from: 53139.jpeg
 web/03.jpg
+# from: 53179.jpeg
 web/04.jpg
+# from: 52992.jpeg
 web/05.jpg
