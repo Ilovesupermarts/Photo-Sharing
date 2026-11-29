@@ -1,0 +1,178 @@
+/* Intro photo picker (select.html). Builds on styles.css and admin.css. */
+
+.s-head {
+  padding: calc(14px + var(--safe-t)) 16px 12px;
+  display: grid;
+  gap: 8px;
+  max-width: 1100px;
+  margin: 0 auto;
+}
+.s-title { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.s-title h1 { margin: 0; font-size: 22px; }
+.s-help { margin: 0; color: var(--text-2); font-size: 14px; line-height: 1.5; }
+.s-help code, .s-note code { font-size: 13px; color: var(--text); }
+.s-source {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 14px;
+  font-size: 13px;
+  color: var(--text-3);
+}
+
+#s-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 6px;
+  padding: 0 16px 240px;
+  max-width: 1100px;
+  margin: 0 auto;
+}
+.s-empty { text-align: center; color: var(--text-2); padding: 40px 16px; }
+
+.s-tile {
+  position: relative;
+  aspect-ratio: 3 / 4;
+  padding: 0;
+  border: 0;
+  border-radius: 10px;
+  overflow: hidden;
+  background: var(--bg-2);
+  cursor: pointer;
+}
+.s-tile img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+  opacity: 0;
+  transition: opacity 0.25s, transform 0.2s;
+}
+.s-tile.loaded img { opacity: 1; }
+.s-tile::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  box-shadow: inset 0 0 0 0 var(--accent);
+  transition: box-shadow 0.15s;
+  pointer-events: none;
+}
+.s-tile.on::after { box-shadow: inset 0 0 0 4px var(--accent); }
+.s-tile.on img { transform: scale(0.97); }
+.s-tile:focus-visible { outline: 2px solid var(--accent-soft); outline-offset: 2px; }
+
+.s-badge {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  font-weight: 700;
+  font-size: 17px;
+  color: #fff;
+  background: rgba(14, 19, 25, 0.45);
+  border: 2px solid rgba(255, 255, 255, 0.85);
+  box-shadow: 0 1px 6px rgba(0, 0, 0, 0.35);
+}
+.s-tile.on .s-badge { background: var(--accent); border-color: #fff; }
+
+.s-name {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  padding: 18px 8px 6px;
+  font-size: 11px;
+  color: #fff;
+  text-align: left;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  background: linear-gradient(transparent, rgba(0, 0, 0, 0.6));
+}
+
+/* Tray */
+#tray {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 20;
+  background: var(--panel);
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  box-shadow: 0 -6px 22px rgba(0, 0, 0, 0.3);
+  padding: 10px 16px calc(12px + var(--safe-b));
+  display: grid;
+  gap: 8px;
+}
+.tray-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 32px; }
+.tray-top strong { font-size: 15px; }
+
+#order {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  gap: 8px;
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+body:not(.has-sel) #order { display: none; }
+#order li {
+  position: relative;
+  flex: none;
+  width: 76px;
+  height: 76px;
+  border-radius: 8px;
+  overflow: hidden;
+  background: var(--bg-2);
+}
+#order img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.o-num {
+  position: absolute;
+  top: 4px;
+  left: 4px;
+  min-width: 22px;
+  height: 22px;
+  border-radius: 11px;
+  display: grid;
+  place-items: center;
+  font-size: 13px;
+  font-weight: 700;
+  color: #fff;
+  background: var(--accent);
+}
+.o-move {
+  position: absolute;
+  bottom: 0;
+  width: 50%;
+  height: 26px;
+  border: 0;
+  padding: 0;
+  font-size: 20px;
+  line-height: 1;
+  color: #fff;
+  background: rgba(0, 0, 0, 0.5);
+  cursor: pointer;
+}
+.o-move:first-of-type { left: 0; }
+.o-move:last-of-type { right: 0; border-left: 1px solid rgba(255, 255, 255, 0.15); }
+.o-move:disabled { opacity: 0.3; cursor: default; }
+
+.tray-actions { display: grid; }
+
+/* Save sheet */
+.s-note { margin: 0 0 12px; color: var(--text-2); font-size: 14px; line-height: 1.5; }
+#gh-form { display: grid; gap: 8px; }
+#gh-form > label[for] { font-size: 14px; color: var(--text-2); }
+.s-details { font-size: 14px; color: var(--text-2); }
+.s-details summary { cursor: pointer; color: var(--accent-soft); font-weight: 600; padding: 4px 0; }
+.s-details ol { margin: 6px 0 0; padding-left: 20px; line-height: 1.5; }
+.s-download { justify-self: center; margin-top: 4px; }
+
+body.select-page #toast { bottom: calc(200px + var(--safe-b)); }
+#busy { z-index: 50; }

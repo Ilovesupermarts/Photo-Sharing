@@ -92,7 +92,28 @@ title and story appear word by word. To change it, edit the files in `Intro/`:
 | `Intro/photos.txt` | Which photos to show, one per line, top to bottom |
 
 Resize new photos to about 2400px on the long side so the intro loads quickly
-(the ones in `Intro/web/` are resized copies). Add `?nointro` to a link to skip
+(the ones in `Intro/web/` are resized copies).
+
+### Picking intro photos: `select.html`
+
+Upload originals to the `Intro/` folder, then open
+`https://<user>.github.io/<repo>/select.html`:
+
+1. It shows every photo in `Intro/`. Tap them in the order you want; each
+   gets a number (1, 2, 3…). Tap again to remove one; use ‹ › in the tray to
+   reorder.
+2. **Save to web folder** resizes each photo to 2400px on the long side and
+   saves it as `Intro/web/01.jpg`, `02.jpg`… in that order, rewrites
+   `Intro/photos.txt` to match, and removes leftover numbered copies.
+3. On the live site it saves as one commit through the GitHub API. Paste a
+   fine-grained token (this repository only, **Contents: Read and write**).
+   The site updates about a minute later.
+   On a computer with Chrome or Edge you can instead pick a local copy's
+   `Intro` folder ("Use a folder on this computer"), then commit and push.
+   **Download the files instead** works anywhere.
+
+Next time it opens with the current selection already numbered. The
+repository name comes from `repo` in `js/config.js`. Add `?nointro` to a link to skip
 the intro, or set `intro: false` in `js/config.js` to turn it off. Links to a
 single photo always skip it.
 

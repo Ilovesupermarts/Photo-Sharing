@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0e1319">
+  <meta name="robots" content="noindex, nofollow">
+  <title>Intro Photo Picker</title>
+  <link rel="stylesheet" href="css/styles.css?v=7">
+  <link rel="stylesheet" href="css/admin.css?v=7">
+  <link rel="stylesheet" href="css/select.css?v=1">
+</head>
+<body class="admin select-page">
+
+  <header class="s-head">
+    <div class="s-title">
+      <h1>Intro photos</h1>
+      <a href="index.html" class="a-link" target="_blank" rel="noopener">Open site</a>
+    </div>
+    <p class="s-help">Tap photos in the order you want them shown. The first one you tap is
+      <b>1</b>. Tap a numbered photo again to remove it. Saving resizes each photo to
+      2400px on the long side and writes <code>Intro/web/01.jpg</code>,
+      <code>02.jpg</code>… and <code>Intro/photos.txt</code>.</p>
+    <div class="s-source">
+      <span id="source-text">Loading photos…</span>
+      <button type="button" id="open-folder" class="a-text-btn" hidden>Use a folder on this computer</button>
+    </div>
+  </header>
+
+  <main>
+    <div id="s-grid" aria-label="Photos in the Intro folder"></div>
+    <p id="s-empty" class="s-empty" hidden></p>
+  </main>
+
+  <!-- Selection tray -->
+  <div id="tray">
+    <div class="tray-top">
+      <strong id="sel-count">No photos selected</strong>
+      <button type="button" id="clear-sel" class="a-text-btn" hidden>Clear</button>
+    </div>
+    <ol id="order" aria-label="Selected photos in order"></ol>
+    <div class="tray-actions">
+      <button type="button" id="save" class="a-primary" disabled>Save to web folder</button>
+    </div>
+  </div>
+
+  <!-- Save sheet (GitHub) -->
+  <div id="sheet" role="dialog" aria-modal="true" aria-labelledby="sheet-title" hidden>
+    <form class="sheet-card" id="gh-form">
+      <h2 id="sheet-title">Save to GitHub</h2>
+      <p class="s-note">The site lives on GitHub Pages, so the photos are saved as a commit to
+        <b id="repo-name"></b> on branch <b id="branch-name"></b>. The site updates about a minute later.</p>
+      <label for="token">GitHub token</label>
+      <input id="token" type="password" autocomplete="off" spellcheck="false" required
+             placeholder="github_pat_…">
+      <label class="a-check"><input id="remember" type="checkbox"> Remember on this device</label>
+      <details class="s-details">
+        <summary>How to get a token</summary>
+        <ol>
+          <li>On GitHub open <b>Settings → Developer settings → Personal access tokens → Fine-grained tokens → Generate new token</b>.</li>
+          <li>Repository access: <b>Only select repositories</b>, pick this repository.</li>
+          <li>Permissions: <b>Contents → Read and write</b>.</li>
+          <li>Generate, copy it and paste it here. It is only sent to api.github.com.</li>
+        </ol>
+      </details>
+      <p class="a-error sheet-error" hidden></p>
+      <div class="sheet-actions">
+        <button type="button" id="sheet-cancel" class="a-secondary">Cancel</button>
+        <button type="submit" id="sheet-save" class="a-primary">Save</button>
+      </div>
+      <button type="button" id="download" class="a-text-btn s-download">Download the files instead</button>
+    </form>
+  </div>
+
+  <div id="busy" hidden><div class="spinner"></div><p id="busy-text">Working…</p></div>
+  <div id="toast" role="status" aria-live="polite" hidden></div>
+
+  <script src="js/config.js?v=7"></script>
+  <script src="js/select.js?v=1"></script>
+</body>
+</html>
