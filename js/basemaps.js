@@ -1,5 +1,5 @@
 /* Map styles shared by the family site and the admin page.
- *   map        CARTO Voyager: a clean street map (OpenStreetMap data)
+ *   map        Esri World Street Map: a clean street map with English labels
  *   satellite  Esri World Imagery with place-name labels on top
  * Neither needs an API key. The choice is remembered on this device and
  * applies to every map on the page. */
@@ -10,10 +10,10 @@
   const STYLES = {
     map: {
       label: 'Map',
-      make: () => L.tileLayer('https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png', {
-        subdomains: 'abcd',
+      make: () => L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}', {
+        maxNativeZoom: 19,
         maxZoom: 20,
-        attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors &copy; <a href="https://carto.com/attributions">CARTO</a>',
+        attribution: 'Map &copy; Esri, HERE, Garmin, &copy; OpenStreetMap contributors',
       }),
     },
     satellite: {
