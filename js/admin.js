@@ -197,7 +197,21 @@
   }
 
   $('#day-select').addEventListener('change', e => { state.day = e.target.value; render(); });
-  $('#show-select').addEventListener('change', e => { state.show = e.target.value; render(); });
+  // Switching the Show menu keeps only the selected photos that are still in
+  // view, so the selection always matches what's on screen.
+  $('#show-select').addEventListener('change', e => {
+    state.show = e.target.value;
+    const inView = new Set(shownAllDays().map(p => p.id));
+    Array.from(state.selected).forEach(id => { if (!inView.has(id)) state.selected.delete(id); });
+    render();
+  });
+
+  /** Photos matching the Show menu, on any day. */
+  function shownAllDays() {
+    const day = state.day;
+    state.day = 'all';
+    try { return shown(); } finally { state.day = day; }
+  }
 
   function shown() {
     return state.data.photos.filter(p => {
