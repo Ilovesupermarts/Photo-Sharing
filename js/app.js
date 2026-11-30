@@ -648,6 +648,8 @@
   const viewer = $('#viewer');
   const vImg = $('.v-img');
   const vFrame = $('.v-frame');
+  const vClip = $('.v-clip');
+  const zoom = { s: 1, x: 0, y: 0, wasStraight: false, fullFor: null };
   const vStage = $('.v-stage');
   const vDock = $('.v-dock');
   const vCard = $('.v-card');
@@ -686,6 +688,7 @@
     if (viewer.hidden) return;
     viewer.hidden = true;
     document.body.classList.remove('viewer-open');
+    resetZoom(false);
     const p = state.list[state.viewerIndex];
     state.viewerIndex = -1;
     if (p) {
@@ -795,6 +798,8 @@
     // it ease into place once the image is ready.
     vFrame.classList.add('no-anim', 'entering');
     vFrame.classList.remove('straight', 'dragging', 'leaving');
+    resetZoom(false);
+    zoom.fullFor = null;
     if (enterFrom) vFrame.style.setProperty('--dx', enterFrom + 'px');
     else vFrame.style.removeProperty('--dx');
     void vFrame.offsetWidth;
@@ -817,10 +822,12 @@
     vImg.src = imgUrl(p, first);
     if (vImg.complete && vImg.naturalWidth) vImg.onload();
     const hi = new Image();
-    hi.onload = () => { if (token === showToken) vImg.src = hi.src; };
+    // Don't replace the full-resolution copy if a zoom already loaded it.
+    const keep = () => token === showToken && zoom.fullFor !== p.id;
+    hi.onload = () => { if (keep()) vImg.src = hi.src; };
     hi.onerror = () => {
       const alt = new Image();
-      alt.onload = () => { if (token === showToken) vImg.src = alt.src; };
+      alt.onload = () => { if (keep()) vImg.src = alt.src; };
       alt.src = imgUrlAlt(p, big);
     };
     hi.src = imgUrl(p, Math.max(big, 1600));
@@ -858,18 +865,182 @@
     stepTimer = setTimeout(() => { stepTimer = null; showPhoto(j, -dir * 60); }, LEAVE_MS);
   }
 
-  // Tap the photo to straighten it and fit its full edges on screen; tap again to tilt back.
-  let lastSwipe = 0;
+  // ---- Zoom inside the white frame ----
+  // The photo is scaled and moved inside .v-clip, so it never covers the
+  // border. While zoomed the frame is straight, which keeps the maths simple.
+  const MAX_ZOOM = 5;
+
+  function straighten() {
+    const outer = vFrame.offsetWidth;
+    const fit = outer ? Math.min(1, (vStage.clientWidth - 24) / outer) : 1;
+    vFrame.style.setProperty('--fit', fit.toFixed(4));
+    vFrame.classList.add('straight');
+  }
+
+  /** Frame scale and the photo's box size, from layout (ignores animations). */
+  function clipGeom() {
+    const s = vStage.getBoundingClientRect();
+    const fit = vFrame.classList.contains('straight')
+      ? parseFloat(vFrame.style.getPropertyValue('--fit')) || 1 : 1;
+    const w = vClip.offsetWidth, h = vClip.offsetHeight;
+    const cx = s.left + vFrame.offsetLeft + vFrame.offsetWidth / 2;
+    const cy = s.top + vFrame.offsetTop + vFrame.offsetHeight / 2;
+    return { fit, w, h, cx, cy };
+  }
+
+  /** A screen point in the photo box's own (unscaled) coordinates. */
+  function toLocal(g, x, y) {
+    return { x: (x - g.cx) / g.fit + g.w / 2, y: (y - g.cy) / g.fit + g.h / 2 };
+  }
+
+  function applyZoom(animate) {
+    const g = clipGeom();
+    zoom.s = Math.min(MAX_ZOOM, Math.max(1, zoom.s));
+    zoom.x = Math.min(0, Math.max(g.w - g.w * zoom.s, zoom.x));
+    zoom.y = Math.min(0, Math.max(g.h - g.h * zoom.s, zoom.y));
+    vImg.classList.toggle('zoom-anim', !!animate);
+    vImg.style.transform = zoom.s === 1 ? '' :
+      'translate(' + zoom.x + 'px,' + zoom.y + 'px) scale(' + zoom.s + ')';
+    viewer.classList.toggle('zoomed', zoom.s > 1);
+  }
+
+  function resetZoom(animate) {
+    zoom.s = 1; zoom.x = 0; zoom.y = 0;
+    applyZoom(animate);
+  }
+
+  const isZoomed = () => zoom.s > 1.01;
+
+  /** Once zoomed in, swap in a near-original copy so close-ups stay sharp. */
+  function loadFullRes() {
+    const p = state.list[state.viewerIndex];
+    if (!p || p.src || zoom.fullFor === p.id) return;
+    zoom.fullFor = p.id;
+    const token = showToken;
+    const im = new Image();
+    im.onload = () => { if (token === showToken) vImg.src = im.src; };
+    im.src = imgUrl(p, 4000);
+  }
+
+  // Tap: when zoomed, zoom back out. Otherwise straighten the photo and fit
+  // its full edges on screen; tap again to tilt it back.
+  let lastGesture = 0;
   vStage.addEventListener('click', e => {
     if (e.target.closest('button')) return;
-    if (Date.now() - lastSwipe < 400) return;
-    if (!vFrame.classList.contains('straight')) {
-      const outer = vFrame.offsetWidth;
-      const fit = outer ? Math.min(1, (vStage.clientWidth - 24) / outer) : 1;
-      vFrame.style.setProperty('--fit', fit.toFixed(4));
+    if (Date.now() - lastGesture < 400) return;
+    if (isZoomed()) {
+      resetZoom(true);
+      if (!zoom.wasStraight) vFrame.classList.remove('straight');
+      return;
     }
-    vFrame.classList.toggle('straight');
+    if (vFrame.classList.contains('straight')) vFrame.classList.remove('straight');
+    else straighten();
   });
+
+  // Touch: one finger swipes between photos (or moves the photo when zoomed),
+  // two fingers zoom. The stage has touch-action: none, so the page itself
+  // never zooms or scrolls from here.
+  (function gestures() {
+    let mode = null;           // 'swipe' | 'pan' | 'pinch'
+    let x0 = 0, y0 = 0, dx = 0, horizontal = null;
+    let pan = null, pinch = null, pinched = false;
+
+    const dist = (a, b) => Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY);
+    const mid = (a, b) => ({ x: (a.clientX + b.clientX) / 2, y: (a.clientY + b.clientY) / 2 });
+
+    function startPan(t) {
+      mode = 'pan';
+      pan = { x: t.clientX, y: t.clientY, zx: zoom.x, zy: zoom.y, fit: clipGeom().fit, moved: false };
+    }
+
+    function startPinch(a, b) {
+      if (mode === 'swipe') vFrame.style.removeProperty('--dx');
+      vFrame.classList.remove('dragging');
+      if (!isZoomed()) {
+        zoom.wasStraight = vFrame.classList.contains('straight');
+        if (!zoom.wasStraight) straighten();
+      }
+      mode = 'pinch';
+      pinched = true;
+      const g = clipGeom();
+      const m = toLocal(g, mid(a, b).x, mid(a, b).y);
+      pinch = {
+        d0: dist(a, b) || 1, s0: zoom.s,
+        // The point of the photo under the fingers stays under the fingers.
+        px: (m.x - zoom.x) / zoom.s, py: (m.y - zoom.y) / zoom.s,
+      };
+    }
+
+    vStage.addEventListener('touchstart', e => {
+      const t = e.touches;
+      if (t.length >= 2) { startPinch(t[0], t[1]); return; }
+      if (t.length !== 1) return;
+      if (isZoomed()) { startPan(t[0]); return; }
+      mode = 'swipe';
+      horizontal = null;
+      x0 = t[0].clientX;
+      y0 = t[0].clientY;
+      dx = 0;
+      vFrame.classList.add('dragging');
+    }, { passive: true });
+
+    vStage.addEventListener('touchmove', e => {
+      e.preventDefault();
+      const t = e.touches;
+      if (mode === 'pinch' && t.length >= 2) {
+        const g = clipGeom();
+        const m = toLocal(g, mid(t[0], t[1]).x, mid(t[0], t[1]).y);
+        zoom.s = Math.min(MAX_ZOOM, Math.max(1, pinch.s0 * dist(t[0], t[1]) / pinch.d0));
+        zoom.x = m.x - pinch.px * zoom.s;
+        zoom.y = m.y - pinch.py * zoom.s;
+        applyZoom(false);
+      } else if (mode === 'pan' && t.length === 1) {
+        if (Math.abs(t[0].clientX - pan.x) > 8 || Math.abs(t[0].clientY - pan.y) > 8) pan.moved = true;
+        zoom.x = pan.zx + (t[0].clientX - pan.x) / pan.fit;
+        zoom.y = pan.zy + (t[0].clientY - pan.y) / pan.fit;
+        applyZoom(false);
+      } else if (mode === 'swipe' && t.length === 1) {
+        dx = t[0].clientX - x0;
+        const dy = t[0].clientY - y0;
+        if (horizontal === null && (Math.abs(dx) > 8 || Math.abs(dy) > 8)) horizontal = Math.abs(dx) > Math.abs(dy);
+        if (horizontal) vFrame.style.setProperty('--dx', dx + 'px');
+      }
+    }, { passive: false });
+
+    const end = e => {
+      const left = e.touches;
+      if (mode === 'pinch' || mode === 'pan') {
+        // A plain tap on a zoomed photo must still reach the click handler.
+        if (pinched || pan && pan.moved) lastGesture = Date.now();
+        if (left.length === 1 && isZoomed()) { startPan(left[0]); return; }
+        if (left.length) return;
+        if (!isZoomed()) {
+          resetZoom(true);
+          if (!zoom.wasStraight) vFrame.classList.remove('straight');
+        } else if (pinched) {
+          loadFullRes();
+        }
+        mode = null;
+        pinched = false;
+        pan = null;
+        return;
+      }
+      if (mode === 'swipe') {
+        vFrame.classList.remove('dragging');
+        if (horizontal) lastGesture = Date.now();
+        if (horizontal && Math.abs(dx) > 45) step(dx < 0 ? 1 : -1);
+        else vFrame.style.removeProperty('--dx');
+      }
+      mode = null;
+    };
+    vStage.addEventListener('touchend', end);
+    vStage.addEventListener('touchcancel', end);
+  })();
+
+  // iOS Safari ignores user-scalable=no, so stop its page pinch-zoom here.
+  // Touch events still reach the map and the viewer, which zoom themselves.
+  ['gesturestart', 'gesturechange', 'gestureend'].forEach(ev =>
+    document.addEventListener(ev, e => e.preventDefault(), { passive: false }));
 
   // Tap a long caption to read all of it; it grows up over the photo, then back.
   vCaption.addEventListener('click', () => {
@@ -914,36 +1085,6 @@
     else if (e.key === 'ArrowRight') step(1);
   });
 
-  // Swipe left/right on the photo. Only the stage listens, so it never
-  // fights with dragging the map.
-  (function swipe() {
-    let x0 = 0, y0 = 0, dx = 0, tracking = false, horizontal = null;
-    vStage.addEventListener('touchstart', e => {
-      if (e.touches.length !== 1) { tracking = false; return; }
-      tracking = true;
-      horizontal = null;
-      x0 = e.touches[0].clientX;
-      y0 = e.touches[0].clientY;
-      dx = 0;
-      vFrame.classList.add('dragging');
-    }, { passive: true });
-    vStage.addEventListener('touchmove', e => {
-      if (!tracking || e.touches.length !== 1) { tracking = false; return; }
-      dx = e.touches[0].clientX - x0;
-      const dy = e.touches[0].clientY - y0;
-      if (horizontal === null && (Math.abs(dx) > 8 || Math.abs(dy) > 8)) horizontal = Math.abs(dx) > Math.abs(dy);
-      if (horizontal) vFrame.style.setProperty('--dx', dx + 'px');
-    }, { passive: true });
-    const end = () => {
-      vFrame.classList.remove('dragging');
-      if (tracking && horizontal) lastSwipe = Date.now();
-      if (tracking && horizontal && Math.abs(dx) > 45) step(dx < 0 ? 1 : -1);
-      else vFrame.style.removeProperty('--dx');
-      tracking = false;
-    };
-    vStage.addEventListener('touchend', end);
-    vStage.addEventListener('touchcancel', end);
-  })();
 
   // ------------------------------------------------------------------
   // Passcode / retry / resize
