@@ -284,16 +284,6 @@ body.mode-split .gallery-head { display: none; }
 .row { display: flex; gap: var(--gutter); }
 .row > .tile { flex: 1 1 0; min-width: 0; }
 
-.day-head {
-  display: flex;
-  align-items: baseline;
-  gap: 8px;
-  padding: 18px 14px 8px;
-}
-.day-head strong { font-size: 17px; }
-.day-head span { color: var(--text-3); font-size: 14px; }
-#grid > .day-head:first-child { padding-top: 6px; }
-
 .tile {
   position: relative;
   display: block;
