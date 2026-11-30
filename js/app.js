@@ -922,17 +922,28 @@
     im.src = imgUrl(p, 4000);
   }
 
-  // Tap: when zoomed, zoom back out. Otherwise straighten the photo and fit
-  // its full edges on screen; tap again to tilt it back.
+  // When zoomed, a double tap zooms back out; a single tap does nothing, so
+  // touching the photo while looking around never loses the zoom.
+  // Not zoomed: a tap straightens the photo and fits its full edges on
+  // screen; tap again to tilt it back.
   let lastGesture = 0;
+  let lastTap = null;
   vStage.addEventListener('click', e => {
     if (e.target.closest('button')) return;
     if (Date.now() - lastGesture < 400) return;
     if (isZoomed()) {
-      resetZoom(true);
-      if (!zoom.wasStraight) vFrame.classList.remove('straight');
+      const now = Date.now();
+      const near = lastTap && Math.hypot(e.clientX - lastTap.x, e.clientY - lastTap.y) < 40;
+      if (lastTap && now - lastTap.t < 350 && near) {
+        lastTap = null;
+        resetZoom(true);
+        if (!zoom.wasStraight) vFrame.classList.remove('straight');
+      } else {
+        lastTap = { t: now, x: e.clientX, y: e.clientY };
+      }
       return;
     }
+    lastTap = null;
     if (vFrame.classList.contains('straight')) vFrame.classList.remove('straight');
     else straighten();
   });
