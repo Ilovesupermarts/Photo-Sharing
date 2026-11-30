@@ -1,5 +1,8 @@
 /* Admin page. Builds on the tokens in styles.css. */
 
+/* styles.css blocks pinch zoom for the family site; the admin page allows it,
+   so a page that ends up zoomed in can always be pinched back out. */
+html { touch-action: auto; }
 body.admin { overflow-x: hidden; overflow-y: auto; } /* never slide sideways */
 
 .a-login {
