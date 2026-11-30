@@ -21,7 +21,7 @@
     trip: null,
     photos: [],      // everything, chronological
     list: [],        // current day filter
-    day: 'all',
+    day: null,       // null until the first load picks Day 1
     mode: store.get('pm_mode') || 'split',
     viewerIndex: -1,
     viewerPushed: false,
@@ -90,7 +90,6 @@
   }
 
   const fmt = (opts) => new Intl.DateTimeFormat(undefined, Object.assign({ timeZone: 'UTC' }, opts));
-  const fmtDay = fmt({ weekday: 'short', day: 'numeric', month: 'short' });
   const fmtShortDay = fmt({ day: 'numeric', month: 'short' });
   const fmtFull = fmt({ day: 'numeric', month: 'short', year: 'numeric' });
   const fmtTime = fmt({ hour: 'numeric', minute: '2-digit' });
@@ -267,6 +266,8 @@
     state.photos = data.photos || [];
 
     const days = new Set(state.photos.map(p => p.date).filter(Boolean));
+    // First load opens on Day 1; later refreshes keep the visitor's choice.
+    if (state.day === null) state.day = days.size ? Array.from(days).sort()[0] : 'all';
     if (state.day !== 'all' && state.day !== 'none' && !days.has(state.day)) state.day = 'all';
     if (state.day === 'none' && state.photos.every(p => p.date)) state.day = 'all';
 
@@ -366,7 +367,7 @@
     const width = grid.clientWidth || window.innerWidth;
     const full = sizeFor(width);
     const half = sizeFor(width / 2);
-    const showDays = state.day === 'all' && state.trip.start !== state.trip.end;
+    const splitDays = state.day === 'all' && state.trip.start !== state.trip.end;
     const frag = document.createDocumentFragment();
 
     let prevDate = null;
@@ -397,21 +398,14 @@
     let i = 0;
     while (i < list.length) {
       const p = list[i];
-      if (showDays && p.date !== prevDate) {
-        const h = document.createElement('div');
-        h.className = 'day-head';
-        const d = parseLocal(p.date);
-        h.innerHTML = p.date
-          ? '<strong>Day ' + dayNumber(p.date) + '</strong><span>' + esc(fmtDay.format(d)) + '</span>'
-          : '<strong>Date unknown</strong>';
-        frag.appendChild(h);
+      if (splitDays && p.date !== prevDate) {
         prevDate = p.date;
         prevPlace = null; // repeat the place name at the start of each day
       }
 
       const next = list[i + 1];
       if (orientation(p) === 'portrait') {
-        if (next && orientation(next) === 'portrait' && (!showDays || next.date === p.date)) {
+        if (next && orientation(next) === 'portrait' && (!splitDays || next.date === p.date)) {
           const row = document.createElement('div');
           row.className = 'row';
           row.appendChild(tile(p, i, 'r-portrait', half));
