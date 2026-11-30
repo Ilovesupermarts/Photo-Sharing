@@ -563,7 +563,9 @@ body.viewer-open #modes { display: none; }
   transform: translateX(var(--dx, 0px)) rotate(var(--tilt, 0deg));
   transition: transform 0.22s ease, opacity 0.2s ease;
 }
-.v-frame.is-portrait { --maxw: 90cqw; --maxh: 94cqh; }
+/* Portrait photos bleed off the sides too. The stage runs to the bottom of
+   the screen, so a tall photo can sit behind the floating details card. */
+.v-frame.is-portrait { --maxw: 104cqw; --maxh: 96cqh; }
 .v-frame.dragging { transition: opacity 0.2s ease; }
 .v-frame.no-anim { transition: none; }
 .v-frame.leaving { transition: transform 0.16s ease-in, opacity 0.16s ease-in; }
@@ -614,10 +616,12 @@ body.viewer-open #modes { display: none; }
    layout; an expanded caption grows the card upward over the stage instead
    of shrinking the photo. */
 .v-dock {
-  position: relative;
+  /* Floats over the bottom of the stage instead of taking space from it. */
+  position: absolute;
   z-index: 3;
-  flex-shrink: 0;
-  margin: 12px calc(14px + var(--safe-r)) calc(16px + var(--safe-b)) calc(14px + var(--safe-l));
+  left: calc(14px + var(--safe-l));
+  right: calc(14px + var(--safe-r));
+  bottom: calc(16px + var(--safe-b));
 }
 .v-card {
   position: absolute;
@@ -627,9 +631,12 @@ body.viewer-open #modes { display: none; }
   justify-content: space-between;
   gap: 12px;
   padding: 12px 16px;
-  background: rgba(18, 18, 20, 0.6);
+  background: rgba(18, 18, 20, 0.58);
+  -webkit-backdrop-filter: blur(16px);
+  backdrop-filter: blur(16px); /* keeps text readable over a busy photo */
   border: 1px solid rgba(255, 255, 255, 0.12);
   border-radius: 14px;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.45), 0 2px 8px rgba(0, 0, 0, 0.3);
 }
 .v-text { min-width: 0; flex: 1; }
 .v-place {
@@ -670,7 +677,14 @@ body.viewer-open #modes { display: none; }
 
 /* Phone turned sideways: little height, so tighten everything. */
 @media (orientation: landscape) and (max-height: 500px) {
-  .v-dock { margin-top: 6px; margin-bottom: calc(8px + var(--safe-b)); }
+  /* Too little height to cover the photo: keep the card below it instead. */
+  .v-dock {
+    position: relative;
+    left: auto; right: auto; bottom: auto;
+    flex-shrink: 0;
+    margin: 6px calc(14px + var(--safe-r)) calc(8px + var(--safe-b)) calc(14px + var(--safe-l));
+  }
+  .v-frame.is-portrait { --maxh: 92cqh; }
   .v-card { padding-top: 8px; padding-bottom: 8px; }
   .v-place { -webkit-line-clamp: 1; }
   .v-caption { -webkit-line-clamp: 1; }
