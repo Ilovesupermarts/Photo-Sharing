@@ -344,6 +344,18 @@
     $('#gallery-pane').scrollTop = 0;
   });
 
+  // Scroll-to-top button: appears once the list is scrolled past a screen.
+  (function toTop() {
+    const pane = $('#gallery-pane');
+    const btn = $('#to-top');
+    const update = () => btn.classList.toggle('show', pane.scrollTop > pane.clientHeight * 0.8);
+    pane.addEventListener('scroll', update, { passive: true });
+    btn.addEventListener('click', () => {
+      const smooth = !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      pane.scrollTo({ top: 0, behavior: smooth ? 'smooth' : 'auto' });
+    });
+  })();
+
   function filter() {
     state.list = state.day === 'all' ? state.photos.slice()
       : state.day === 'none' ? state.photos.filter(p => !p.date)
