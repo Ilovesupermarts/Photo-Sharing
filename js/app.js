@@ -763,7 +763,8 @@
     vFrame.classList.toggle('is-portrait', ar < 1 / 1.05);
   }
 
-  function showPhoto(i) {
+  /** enterFrom: px offset the new photo slides in from (0 = fade in place). */
+  function showPhoto(i, enterFrom) {
     const p = state.list[i];
     const token = ++showToken;
     const n = state.list.length;
@@ -790,20 +791,29 @@
     const known = p.w && p.h;
     setAspect(known ? p.w / p.h : 1.5);
     vFrame.style.setProperty('--tilt', tiltFor(p.id) + 'deg');
-    vFrame.style.removeProperty('--dx');
-    vFrame.classList.remove('straight', 'dragging');
+    // Start invisible (and offset, after a swipe) with no animation, then let
+    // it ease into place once the image is ready.
+    vFrame.classList.add('no-anim', 'entering');
+    vFrame.classList.remove('straight', 'dragging', 'leaving');
+    if (enterFrom) vFrame.style.setProperty('--dx', enterFrom + 'px');
+    else vFrame.style.removeProperty('--dx');
+    void vFrame.offsetWidth;
+    vFrame.classList.remove('no-anim');
 
     // Photo: show the grid-size copy at once, swap in the large one when ready.
     const grid = sizeFor(window.innerWidth);
     const first = Math.min(grid, 1200);
     const big = sizeFor(Math.min(window.innerWidth, 1400) * (window.innerWidth >= 900 ? 1 : 1.2));
-    vFrame.classList.add('entering');
+    const reveal = () => {
+      vFrame.classList.remove('entering');
+      vFrame.style.removeProperty('--dx');
+    };
     vImg.onload = () => {
       if (token !== showToken) return;
       if (!known && vImg.naturalWidth) setAspect(vImg.naturalWidth / vImg.naturalHeight);
-      vFrame.classList.remove('entering');
+      reveal();
     };
-    vImg.onerror = () => { if (token === showToken) vFrame.classList.remove('entering'); };
+    vImg.onerror = () => { if (token === showToken) reveal(); };
     vImg.src = imgUrl(p, first);
     if (vImg.complete && vImg.naturalWidth) vImg.onload();
     const hi = new Image();
@@ -824,6 +834,12 @@
     });
   }
 
+  // Changing photo: the current one carries on in the swipe direction while
+  // fading out, then the next fades in from the other side.
+  const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
+  const LEAVE_MS = 160;
+  let stepTimer = null;
+
   function step(delta) {
     const j = state.viewerIndex + delta;
     if (j < 0 || j >= state.list.length) {
@@ -831,8 +847,15 @@
       return;
     }
     state.viewerIndex = j;
-    showPhoto(j);
     history.replaceState(history.state, '', '#p=' + encodeURIComponent(state.list[j].id));
+    clearTimeout(stepTimer);
+    if (reduceMotion.matches) { showPhoto(j); return; }
+    const dir = delta > 0 ? -1 : 1; // next photo: current one leaves to the left
+    const dx = parseFloat(vFrame.style.getPropertyValue('--dx')) || 0;
+    vFrame.classList.remove('dragging');
+    vFrame.classList.add('leaving');
+    vFrame.style.setProperty('--dx', dir * Math.max(Math.abs(dx) + 50, 80) + 'px');
+    stepTimer = setTimeout(() => { stepTimer = null; showPhoto(j, -dir * 60); }, LEAVE_MS);
   }
 
   // Tap the photo to straighten it and fit its full edges on screen; tap again to tilt back.

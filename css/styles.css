@@ -555,12 +555,15 @@ body.viewer-open #modes { display: none; }
   box-shadow: 0 18px 42px rgba(0, 0, 0, 0.5);
   outline: 1px solid transparent; /* smoother edges when rotated */
   transform: translateX(var(--dx, 0px)) rotate(var(--tilt, 0deg));
-  transition: transform 0.22s ease, opacity 0.18s ease;
+  transition: transform 0.22s ease, opacity 0.2s ease;
 }
 .v-frame.is-portrait { --maxw: 90cqw; --maxh: 94cqh; }
-.v-frame.dragging { transition: opacity 0.18s ease; }
+.v-frame.dragging { transition: opacity 0.2s ease; }
+.v-frame.no-anim { transition: none; }
+.v-frame.leaving { transition: transform 0.16s ease-in, opacity 0.16s ease-in; }
 .v-frame.straight { transform: translateX(var(--dx, 0px)) rotate(0deg) scale(var(--fit, 1)); }
-.v-frame.entering { opacity: 0; }
+.v-frame.entering,
+.v-frame.leaving { opacity: 0; }
 .v-img {
   display: block;
   width: 100%;
