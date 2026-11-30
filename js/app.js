@@ -647,14 +647,29 @@
 
   const viewer = $('#viewer');
   const vImg = $('.v-img');
+  const vFrame = $('.v-frame');
+  const vStage = $('.v-stage');
+  const vDock = $('.v-dock');
+  const vCard = $('.v-card');
+  const vCaption = $('.v-caption');
+  const bgImgs = $$('.v-bg-img');
   let showToken = 0;
+
+  // Each photo keeps the same small tilt every time it is shown, whatever
+  // day filter is on, because the angle comes from its id.
+  const TILTS = [-1.8, 1.4, -1.2, 1.9, -1.5, 1.1, -0.9, 1.6, -1.3, 1.0];
+  function tiltFor(id) {
+    let h = 2166136261;
+    const s = String(id);
+    for (let k = 0; k < s.length; k++) { h ^= s.charCodeAt(k); h = Math.imul(h, 16777619); }
+    return TILTS[(h >>> 0) % TILTS.length];
+  }
 
   function openViewer(i) {
     if (i < 0 || i >= state.list.length) return;
     const wasOpen = !viewer.hidden;
     viewer.hidden = false;
     document.body.classList.add('viewer-open');
-    if (!wasOpen) viewer.classList.remove('show-info');
     state.viewerIndex = i;
     showPhoto(i);
     const hash = '#p=' + encodeURIComponent(state.list[i].id);
@@ -715,6 +730,39 @@
     openViewer(i);
   }
 
+  /** Fades the blurred backdrop to a new image once it has loaded. */
+  function setBackdrop(p, w, token) {
+    const on = bgImgs.find(im => im.classList.contains('is-on')) || bgImgs[0];
+    const off = bgImgs.find(im => im !== on);
+    const url = imgUrl(p, w);
+    if (on.dataset.src === url) return;
+    let tried = false;
+    off.onload = () => {
+      if (token !== showToken) return;
+      off.classList.add('is-on');
+      on.classList.remove('is-on');
+    };
+    off.onerror = () => {
+      if (tried || token !== showToken) return;
+      tried = true;
+      off.src = imgUrlAlt(p, w);
+    };
+    off.dataset.src = url;
+    off.src = url;
+  }
+
+  /** Keeps the card's collapsed height reserved in the layout. */
+  function sizeDock() {
+    if (vCard.classList.contains('expanded')) return;
+    vDock.style.height = vCard.offsetHeight + 'px';
+    vCaption.classList.toggle('can-expand', vCaption.scrollHeight > vCaption.clientHeight + 1);
+  }
+
+  function setAspect(ar) {
+    vFrame.style.setProperty('--ar', ar.toFixed(4));
+    vFrame.classList.toggle('is-portrait', ar < 1 / 1.05);
+  }
+
   function showPhoto(i) {
     const p = state.list[i];
     const token = ++showToken;
@@ -729,21 +777,35 @@
     $('.v-place').textContent = p.place || (p.lat != null ? 'Unnamed place' : 'Location unknown');
     const when = d ? fmtFull.format(d) + ', ' + fmtTime.format(d) : 'Date unknown';
     const region = p.region && p.region !== p.place ? p.region : '';
-    $('.v-meta').textContent = region ? region + ', ' + when : when;
-    $('.v-caption').textContent = p.caption || '';
+    $('.v-meta').textContent = region ? region + ' · ' + when : when;
+    vCaption.textContent = p.caption || '';
+    vCard.classList.remove('expanded');
     $('.v-download').href = downloadUrl(p);
-    const gm = $('.v-gmaps');
-    gm.hidden = p.lat == null;
-    if (p.lat != null) gm.href = 'https://www.google.com/maps/search/?api=1&query=' + p.lat + ',' + p.lng;
+    $('.v-pin').classList.toggle('no-gps', p.lat == null);
+    $('.v-pin').disabled = p.lat == null;
     vImg.alt = [p.place, p.caption].filter(Boolean).join('. ');
+    sizeDock();
+
+    // Frame: known shape up front, deterministic tilt, straight again on each new photo.
+    const known = p.w && p.h;
+    setAspect(known ? p.w / p.h : 1.5);
+    vFrame.style.setProperty('--tilt', tiltFor(p.id) + 'deg');
+    vFrame.style.removeProperty('--dx');
+    vFrame.classList.remove('straight', 'dragging');
 
     // Photo: show the grid-size copy at once, swap in the large one when ready.
     const grid = sizeFor(window.innerWidth);
+    const first = Math.min(grid, 1200);
     const big = sizeFor(Math.min(window.innerWidth, 1400) * (window.innerWidth >= 900 ? 1 : 1.2));
-    vImg.classList.remove('dragging');
-    vImg.style.transform = '';
-    vImg.style.opacity = '1';
-    vImg.src = imgUrl(p, Math.min(grid, 1200));
+    vFrame.classList.add('entering');
+    vImg.onload = () => {
+      if (token !== showToken) return;
+      if (!known && vImg.naturalWidth) setAspect(vImg.naturalWidth / vImg.naturalHeight);
+      vFrame.classList.remove('entering');
+    };
+    vImg.onerror = () => { if (token === showToken) vFrame.classList.remove('entering'); };
+    vImg.src = imgUrl(p, first);
+    if (vImg.complete && vImg.naturalWidth) vImg.onload();
     const hi = new Image();
     hi.onload = () => { if (token === showToken) vImg.src = hi.src; };
     hi.onerror = () => {
@@ -753,17 +815,19 @@
     };
     hi.src = imgUrl(p, Math.max(big, 1600));
 
-    // Preload neighbours so swiping feels instant.
-    [i - 1, i + 1].forEach(j => {
-      if (state.list[j]) { const im = new Image(); im.src = imgUrl(state.list[j], Math.min(grid, 1200)); }
-    });
+    // The glow reuses the copy just shown, so it is already in the cache.
+    setBackdrop(p, first, token);
 
+    // Preload neighbours so swiping feels instant (and their glow is cached too).
+    [i - 1, i + 1].forEach(j => {
+      if (state.list[j]) { const im = new Image(); im.src = imgUrl(state.list[j], first); }
+    });
   }
 
   function step(delta) {
     const j = state.viewerIndex + delta;
     if (j < 0 || j >= state.list.length) {
-      vImg.style.transform = '';
+      vFrame.style.removeProperty('--dx');
       return;
     }
     state.viewerIndex = j;
@@ -771,17 +835,40 @@
     history.replaceState(history.state, '', '#p=' + encodeURIComponent(state.list[j].id));
   }
 
-  // Tap the photo to show or hide the details overlay.
+  // Tap the photo to straighten it and fit its full edges on screen; tap again to tilt back.
   let lastSwipe = 0;
-  viewer.addEventListener('click', e => {
-    if (e.target.closest('a, button, .v-info')) return;
+  vStage.addEventListener('click', e => {
+    if (e.target.closest('button')) return;
     if (Date.now() - lastSwipe < 400) return;
-    viewer.classList.toggle('show-info');
+    if (!vFrame.classList.contains('straight')) {
+      const outer = vFrame.offsetWidth;
+      const fit = outer ? Math.min(1, (vStage.clientWidth - 24) / outer) : 1;
+      vFrame.style.setProperty('--fit', fit.toFixed(4));
+    }
+    vFrame.classList.toggle('straight');
+  });
+
+  // Tap a long caption to read all of it; it grows up over the photo, then back.
+  vCaption.addEventListener('click', () => {
+    if (!vCaption.classList.contains('can-expand') && !vCard.classList.contains('expanded')) return;
+    vCard.classList.toggle('expanded');
   });
 
   $('.v-close').addEventListener('click', requestClose);
   $('.v-prev').addEventListener('click', () => step(-1));
   $('.v-next').addEventListener('click', () => step(1));
+
+  // Map pin: close the viewer and show this photo's spot on the trip map.
+  $('.v-pin').addEventListener('click', () => {
+    const p = state.list[state.viewerIndex];
+    if (!p || p.lat == null) return;
+    requestClose();
+    if (state.mode !== 'map') setMode('map', false);
+    requestAnimationFrame(() => {
+      map.invalidateSize();
+      map.setView([p.lat, p.lng], Math.max(map.getZoom(), 16), { animate: false });
+    });
+  });
 
   $('.v-share').addEventListener('click', async () => {
     const p = state.list[state.viewerIndex];
@@ -804,36 +891,35 @@
     else if (e.key === 'ArrowRight') step(1);
   });
 
-  // Swipe left/right on the photo. Only the photo listens, so it never
+  // Swipe left/right on the photo. Only the stage listens, so it never
   // fights with dragging the map.
   (function swipe() {
-    const box = $('.v-photo');
     let x0 = 0, y0 = 0, dx = 0, tracking = false, horizontal = null;
-    box.addEventListener('touchstart', e => {
+    vStage.addEventListener('touchstart', e => {
       if (e.touches.length !== 1) { tracking = false; return; }
       tracking = true;
       horizontal = null;
       x0 = e.touches[0].clientX;
       y0 = e.touches[0].clientY;
       dx = 0;
-      vImg.classList.add('dragging');
+      vFrame.classList.add('dragging');
     }, { passive: true });
-    box.addEventListener('touchmove', e => {
+    vStage.addEventListener('touchmove', e => {
       if (!tracking || e.touches.length !== 1) { tracking = false; return; }
       dx = e.touches[0].clientX - x0;
       const dy = e.touches[0].clientY - y0;
       if (horizontal === null && (Math.abs(dx) > 8 || Math.abs(dy) > 8)) horizontal = Math.abs(dx) > Math.abs(dy);
-      if (horizontal) vImg.style.transform = 'translateX(' + dx + 'px)';
+      if (horizontal) vFrame.style.setProperty('--dx', dx + 'px');
     }, { passive: true });
     const end = () => {
-      vImg.classList.remove('dragging');
+      vFrame.classList.remove('dragging');
       if (tracking && horizontal) lastSwipe = Date.now();
-      if (tracking && horizontal && Math.abs(dx) > 50) step(dx < 0 ? 1 : -1);
-      else vImg.style.transform = '';
+      if (tracking && horizontal && Math.abs(dx) > 45) step(dx < 0 ? 1 : -1);
+      else vFrame.style.removeProperty('--dx');
       tracking = false;
     };
-    box.addEventListener('touchend', end);
-    box.addEventListener('touchcancel', end);
+    vStage.addEventListener('touchend', end);
+    vStage.addEventListener('touchcancel', end);
   })();
 
   // ------------------------------------------------------------------
@@ -860,6 +946,7 @@
     clearTimeout(resizeTimer);
     resizeTimer = setTimeout(() => {
       map.invalidateSize();
+      if (!viewer.hidden) sizeDock();
       // Re-pick image sizes only when the width changes a lot (rotation, desktop resize).
       if (state.trip && Math.abs(window.innerWidth - lastWidth) > 150) {
         lastWidth = window.innerWidth;
