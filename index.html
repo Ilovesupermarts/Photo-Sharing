@@ -15,7 +15,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Serif+JP:wght@400;600&display=swap">
-  <link rel="stylesheet" href="css/styles.css?v=15">
+  <link rel="stylesheet" href="css/styles.css?v=16">
   <link rel="preload" as="image" href="Intro/web/01.jpg">
 </head>
 <body class="mode-split is-loading">
@@ -64,8 +64,14 @@
     <div class="v-top">
       <span class="v-count"></span>
       <div class="v-top-actions">
+        <a class="v-icon v-download" target="_blank" rel="noopener" aria-label="Download original" title="Download original">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5v11M7.5 10l4.5 4.5 4.5-4.5M4.5 16.5v2.5a1.5 1.5 0 0 0 1.5 1.5h12a1.5 1.5 0 0 0 1.5-1.5v-2.5"/></svg>
+        </a>
+        <button type="button" class="v-icon v-pin" aria-label="Show on map" title="Show on map">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21s-6.5-6.1-6.5-11.2a6.5 6.5 0 0 1 13 0C18.5 14.9 12 21 12 21z"/><circle cx="12" cy="9.8" r="2.4"/></svg>
+        </button>
         <button type="button" class="v-icon v-share" aria-label="Share photo" title="Share photo">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 14.5V3.5M7.5 8 12 3.5 16.5 8M8.5 11H6a1.5 1.5 0 0 0-1.5 1.5v6.5A1.5 1.5 0 0 0 6 20.5h12a1.5 1.5 0 0 0 1.5-1.5v-6.5A1.5 1.5 0 0 0 18 11h-2.5"/></svg>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="18" cy="5.5" r="2.5"/><circle cx="6" cy="12" r="2.5"/><circle cx="18" cy="18.5" r="2.5"/><path d="m8.2 10.8 7.6-4.1M8.2 13.2l7.6 4.1"/></svg>
         </button>
         <button type="button" class="v-icon v-close" aria-label="Close" title="Close">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>
@@ -87,14 +93,6 @@
           <h2 class="v-place"></h2>
           <p class="v-meta"></p>
           <p class="v-caption"></p>
-        </div>
-        <div class="v-actions">
-          <a class="v-icon v-download" target="_blank" rel="noopener" aria-label="Download original" title="Download original">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5v11M7.5 10l4.5 4.5 4.5-4.5M4.5 16.5v2.5a1.5 1.5 0 0 0 1.5 1.5h12a1.5 1.5 0 0 0 1.5-1.5v-2.5"/></svg>
-          </a>
-          <button type="button" class="v-icon v-pin" aria-label="Show on map" title="Show on map">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21s-6.5-6.1-6.5-11.2a6.5 6.5 0 0 1 13 0C18.5 14.9 12 21 12 21z"/><circle cx="12" cy="9.8" r="2.4"/></svg>
-          </button>
         </div>
       </div>
     </div>
@@ -125,6 +123,6 @@
   <script src="js/basemaps.js?v=14"></script>
   <script src="js/config.js?v=14"></script>
   <script src="js/intro.js?v=14"></script>
-  <script src="js/app.js?v=15"></script>
+  <script src="js/app.js?v=16"></script>
 </body>
 </html>
