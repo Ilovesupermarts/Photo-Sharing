@@ -517,24 +517,36 @@
     maxClusterRadius: 36,
     showCoverageOnHover: false,
     spiderfyOnMaxZoom: true,
-    iconCreateFunction: c => L.divIcon({
-      html: '<div class="cluster">' + c.getChildCount() + '</div>',
-      className: 'cluster-icon',
-      iconSize: [40, 40],
-    }),
+    iconCreateFunction: c => {
+      const first = c.getAllChildMarkers()[0];
+      return L.divIcon({
+        html: pinHtml(first && first.options.photo) +
+          '<span class="cluster-badge">+' + (c.getChildCount() - 1) + '</span>',
+        className: 'cluster-icon',
+        iconSize: [48, 54],
+        iconAnchor: [24, 52],
+      });
+    },
   }).addTo(map);
   let routeLayer = L.layerGroup().addTo(map);
-  const hereRing = L.circleMarker([0, 0], {
-    radius: 20, color: '#2f7de1', weight: 3, fillColor: '#2f7de1', fillOpacity: 0.15,
-    interactive: false, className: 'here-ring',
+  // Amber ring around the active pin's thumbnail, which sits 30px above its spot.
+  const hereRing = L.marker([0, 0], {
+    icon: L.divIcon({ html: '', className: 'here-ring', iconSize: [56, 56], iconAnchor: [28, 58] }),
+    interactive: false, keyboard: false, zIndexOffset: -1000,
   });
 
-  function pinIcon(manual) {
+  /** A round thumbnail of the photo; the amber fill shows until it loads. */
+  function pinHtml(p) {
+    const bg = p ? ' style="background-image:url(&quot;' + esc(imgUrl(p, sizeFor(40))) + '&quot;)"' : '';
+    return '<span class="pin"' + bg + '></span>';
+  }
+
+  function pinIcon(p) {
     return L.divIcon({
-      html: '<span class="pin"></span>',
-      className: 'pin-icon' + (manual ? ' pin-manual' : ''),
-      iconSize: [30, 40],
-      iconAnchor: [15, 36],
+      html: pinHtml(p),
+      className: 'pin-icon' + (p.gps === 'manual' ? ' pin-manual' : ''),
+      iconSize: [44, 50],
+      iconAnchor: [22, 50],
     });
   }
 
@@ -549,7 +561,8 @@
       if (p.lat == null) return;
       pinned.push(p);
       const m = L.marker([p.lat, p.lng], {
-        icon: pinIcon(p.gps === 'manual'),
+        icon: pinIcon(p),
+        photo: p,
         title: p.place || '',
         keyboard: true,
         riseOnHover: true,
@@ -595,7 +608,7 @@
 
     segments.forEach(s => {
       L.polyline(s, {
-        color: '#2f7de1', weight: 3, opacity: 0.8, dashArray: '6 9', lineCap: 'round',
+        color: '#e09f5a', weight: 2.5, opacity: 0.85, dashArray: '5 8', lineCap: 'round',
         interactive: false,
       }).addTo(routeLayer);
     });
@@ -605,7 +618,8 @@
     pinned = pinned || state.list.filter(p => p.lat != null);
     if (!pinned.length) return;
     const bounds = L.latLngBounds(pinned.map(p => [p.lat, p.lng]));
-    const top = state.mode === 'map' ? 110 : 56;
+    // Thumbnail pins stand 50px above their spot, so leave room under the top chips.
+    const top = state.mode === 'map' ? 160 : 96;
     const bottom = state.mode === 'map' ? 190 : 24;
     map.fitBounds(bounds, {
       paddingTopLeft: [30, top], paddingBottomRight: [30, bottom], maxZoom: 15, animate: false,

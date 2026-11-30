@@ -1,19 +1,22 @@
 /* Map styles shared by the family site and the admin page.
- *   map        Esri World Street Map: a clean street map with English labels
+ *   map        CARTO Voyager: a quiet, warm, paper-like street map
  *   satellite  Esri World Imagery with place-name labels on top
- * Neither needs an API key. The choice is remembered on this device and
+ * The CARTO key is sent with every tile request, so it is public by nature,
+ * like the rest of this site. The choice is remembered on this device and
  * applies to every map on the page. */
 (function () {
   'use strict';
 
   const KEY = 'pm_basemap';
+  const CARTO_KEY = 'cb1_5ivn_1_6edda1e392ce184998e2fb34';
   const STYLES = {
     map: {
       label: 'Map',
-      make: () => L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}', {
-        maxNativeZoom: 19,
+      // {r} becomes @2x on high-density screens for sharp labels.
+      make: () => L.tileLayer('https://basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png?key=' + CARTO_KEY, {
+        maxNativeZoom: 20,
         maxZoom: 20,
-        attribution: 'Map &copy; Esri, HERE, Garmin, &copy; OpenStreetMap contributors',
+        attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors &copy; <a href="https://carto.com/attributions">CARTO</a>',
       }),
     },
     satellite: {
