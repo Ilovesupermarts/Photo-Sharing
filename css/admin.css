@@ -1,6 +1,6 @@
 /* Admin page. Builds on the tokens in styles.css. */
 
-body.admin { overflow: auto; }
+body.admin { overflow-x: hidden; overflow-y: auto; } /* never slide sideways */
 
 .a-login {
   min-height: 100vh;
