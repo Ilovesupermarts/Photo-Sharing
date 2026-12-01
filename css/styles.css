@@ -853,6 +853,19 @@ body.viewer-open #modes { display: none; }
   .v-caption { -webkit-line-clamp: 1; }
 }
 
+/* Straightened (by a tap or while zoomed): the toolbar and details bar fade
+   away so only the photo is left; they fade back when it tilts again.
+   visibility waits for the fade, so the hidden bars can't catch taps. */
+.v-top, .v-dock {
+  transition: opacity 0.3s ease, visibility 0s linear 0s;
+}
+#viewer:has(.v-frame.straight) .v-top,
+#viewer:has(.v-frame.straight) .v-dock {
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity 0.3s ease, visibility 0s linear 0.3s;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .v-bg-img, .v-frame { transition: none; }
 }
