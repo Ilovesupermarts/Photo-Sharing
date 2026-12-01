@@ -99,7 +99,14 @@
   async function api(action, extra) {
     if (DEMO) return demoApi(action, extra || {});
     const body = Object.assign({ action: action, password: state.password, trip: state.trip }, extra || {});
-    const res = await fetch(CFG.apiUrl, { method: 'POST', body: JSON.stringify(body) });
+    let res;
+    try {
+      res = await fetch(CFG.apiUrl, { method: 'POST', body: JSON.stringify(body) });
+    } catch (e) {
+      const err = new Error('No connection.');
+      err.network = true; // saving waits and tries again
+      throw err;
+    }
     const text = await res.text();
     let data;
     try { data = JSON.parse(text); } catch (e) {
@@ -140,8 +147,10 @@
       await loadTrip(params.get('trip') && state.trips.some(t => t.slug === params.get('trip'))
         ? params.get('trip') : (state.trips[0] && state.trips[0].slug));
     } catch (e) {
-      safe(() => localStorage.removeItem(PW_KEY));
-      safe(() => sessionStorage.removeItem(PW_KEY));
+      if (!e.network) { // keep a remembered password when it's only the connection
+        safe(() => localStorage.removeItem(PW_KEY));
+        safe(() => sessionStorage.removeItem(PW_KEY));
+      }
       $('#login').hidden = false;
       $('#main').hidden = true;
       err.textContent = e.message;
@@ -179,8 +188,11 @@
       state.data = await api('list');
       const opt = $('#trip-select option[value="' + CSS.escape(slug) + '"]');
       if (opt && state.data.trip.title) opt.textContent = state.data.trip.title;
+      applyQueued();
       renderDays();
       render();
+      renderSaveBar();
+      runQueue();
     } catch (e) {
       toast(e.message);
     } finally {
@@ -573,7 +585,51 @@
   // ------------------------------------------------------------------
 
   const BATCH = 10;
-  const save = { queue: [], running: false, total: 0, done: 0, failed: [], pending: new Set(), texts: [] };
+  const save = { queue: [], running: false, total: 0, done: 0, failed: [], pending: new Set(), texts: [], offline: false, retry: 0 };
+
+  // The queue is kept on this device, so changes made offline, or still
+  // waiting when the page is closed, are sent the next time it's online.
+  const QUEUE_KEY = DEMO ? 'pm_admin_queue_demo' : 'pm_admin_queue';
+
+  function persistQueue() {
+    safe(() => {
+      if (save.queue.length) localStorage.setItem(QUEUE_KEY, JSON.stringify(save.queue));
+      else localStorage.removeItem(QUEUE_KEY);
+    });
+  }
+
+  (function restoreQueue() {
+    const jobs = safe(() => JSON.parse(localStorage.getItem(QUEUE_KEY) || '[]'));
+    if (!Array.isArray(jobs)) return;
+    jobs.forEach(j => {
+      if (j && j.trip && Array.isArray(j.ids) && (j.action === 'update' || j.action === 'trash')) {
+        save.queue.push(j);
+        save.total += j.ids.length;
+      }
+    });
+  })();
+
+  /** After a trip loads, shows the changes still waiting to be sent. */
+  function applyQueued() {
+    const jobs = save.queue.filter(j => j.trip === state.trip);
+    if (!jobs.length) return;
+    const byId = new Map(state.data.photos.map(p => [p.id, p]));
+    const gone = new Set();
+    jobs.forEach(j => j.ids.forEach(id => {
+      if (j.action === 'trash') gone.add(id);
+      else if (byId.has(id)) { applyLocal(byId.get(id), j.changes || {}); save.pending.add(id); }
+    }));
+    if (gone.size) state.data.photos = state.data.photos.filter(p => !gone.has(p.id));
+  }
+
+  function goOffline() {
+    save.offline = true;
+    renderSaveBar();
+    clearTimeout(save.retry);
+    save.retry = setTimeout(runQueue, 30000); // in case the online event never comes
+  }
+
+  window.addEventListener('online', () => { if (save.queue.length) runQueue(); });
 
   /** Shows the change on the photo straight away (the reload confirms it). */
   function applyLocal(p, changes) {
@@ -600,6 +656,7 @@
     for (let i = 0; i < ids.length; i += BATCH) {
       save.queue.push({ action: 'update', trip: state.trip, ids: ids.slice(i, i + BATCH), changes: changes });
     }
+    persistQueue();
     save.total += ids.length;
     save.texts.push({ text: doneText, n: ids.length });
     render();
@@ -617,6 +674,7 @@
     for (let i = 0; i < ids.length; i += BATCH) {
       save.queue.push({ action: 'trash', trip: state.trip, ids: ids.slice(i, i + BATCH), changes: {} });
     }
+    persistQueue();
     save.total += ids.length;
     save.texts.push({ text: 'Moved to the Drive bin:', n: ids.length });
     renderDays();
@@ -626,17 +684,22 @@
   }
 
   async function runQueue() {
-    if (save.running) return;
+    if (save.running || !state.password || !save.queue.length) return;
+    clearTimeout(save.retry);
     save.running = true;
     while (save.queue.length) {
+      if (navigator.onLine === false) { save.running = false; goOffline(); return; }
       const job = save.queue[0];
       try {
         const r = await api(job.action, Object.assign({ trip: job.trip, ids: job.ids }, job.changes));
         (r.failed || []).forEach(f => save.failed.push(f));
       } catch (e) {
+        if (e.network) { save.running = false; goOffline(); return; } // keep the job, try later
         job.ids.forEach(id => save.failed.push({ id: id, error: e.message }));
       }
+      save.offline = false;
       save.queue.shift();
+      persistQueue();
       save.done += job.ids.length;
       renderSaveBar();
     }
@@ -685,15 +748,19 @@
     const busyNow = save.total > 0;
     $('#savebar').hidden = !busyNow;
     if (!busyNow) return;
+    $('#savebar').classList.toggle('is-offline', save.offline);
+    if (save.offline) {
+      const left = save.total - save.done;
+      $('#savebar .sb-fill').style.width = Math.round(save.done / save.total * 100) + '%';
+      $('#savebar .sb-text').textContent = 'Offline · ' + left + (left === 1 ? ' photo' : ' photos') +
+        ' waiting. They’ll save when you’re back online.';
+      return;
+    }
     const pct = save.total ? Math.max(4, Math.round(save.done / save.total * 100)) : 0;
     $('#savebar .sb-fill').style.width = pct + '%';
     $('#savebar .sb-text').textContent = 'Saving… ' + save.done + ' of ' + save.total + ' done';
   }
 
-  // Warn before leaving while changes are still being sent.
-  window.addEventListener('beforeunload', e => {
-    if (save.total > 0) { e.preventDefault(); e.returnValue = ''; }
-  });
 
   $('#hide').addEventListener('click', () => update({ hide: true }, 'Hidden'));
   $('#unhide').addEventListener('click', () => update({ hide: false }, 'Back on the site:'));
@@ -1154,6 +1221,11 @@
       const norm = t => t.toLowerCase().normalize('NFD').replace(/[^a-z ]/g, '');
       const words = norm(q).split(' ').filter(w => w.length >= 4);
       return { results: places.filter(p => words.some(w => norm(p.address).replace(/ /g, '').indexOf(w) !== -1)) };
+    }
+    if ((action === 'trash' || action === 'update') && navigator.onLine === false) {
+      const err = new Error('No connection.');
+      err.network = true;
+      throw err;
     }
     if (action === 'trash') {
       await new Promise(r => setTimeout(r, 700));

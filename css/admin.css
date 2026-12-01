@@ -382,3 +382,7 @@ body.a-dragging { user-select: none; -webkit-user-select: none; cursor: grabbing
   color: #fff;
 }
 .bar-actions > [hidden] { display: none; }
+
+/* Offline: changes wait on this device */
+#savebar.is-offline { color: #f0c36a; }
+#savebar.is-offline .sb-fill { background: #b8860b; animation: none; background-image: none; }
