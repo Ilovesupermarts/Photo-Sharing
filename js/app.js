@@ -1207,6 +1207,21 @@
     load();
   });
 
+  // Back-to-top button: appears once the gallery is scrolled past about a screen.
+  const toTop = $('#to-top');
+  const galleryPane = $('#gallery-pane');
+  galleryPane.addEventListener('scroll', () => {
+    const show = galleryPane.scrollTop > galleryPane.clientHeight * 0.8;
+    if (show !== toTop.classList.contains('show')) {
+      toTop.classList.toggle('show', show);
+      toTop.tabIndex = show ? 0 : -1;
+    }
+  }, { passive: true });
+  toTop.addEventListener('click', () => {
+    const smooth = !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    galleryPane.scrollTo({ top: 0, behavior: smooth ? 'smooth' : 'auto' });
+  });
+
   $('.screen-retry').addEventListener('click', () => {
     screen.show('Loading photos…', '', { spin: true });
     load();
