@@ -747,6 +747,9 @@
   const vFrame = $('.v-frame');
   const vClip = $('.v-clip');
   const zoom = { s: 1, x: 0, y: 0, wasStraight: false, fullFor: null };
+  // Tapped straight (bars hidden): the next photo opens the same way, until
+  // a tap tilts it back or the viewer is closed.
+  let keepStraight = false;
   const vStage = $('.v-stage');
   const vDock = $('.v-dock');
   const vCard = $('.v-card');
@@ -767,6 +770,7 @@
   function openViewer(i) {
     if (i < 0 || i >= state.list.length) return;
     const wasOpen = !viewer.hidden;
+    if (!wasOpen) keepStraight = false;
     viewer.hidden = false;
     document.body.classList.add('viewer-open');
     state.viewerIndex = i;
@@ -887,7 +891,8 @@
     vImg.alt = [p.place, p.caption].filter(Boolean).join('. ');
     sizeDock();
 
-    // Frame: known shape up front, deterministic tilt, straight again on each new photo.
+    // Frame: known shape up front, deterministic tilt; straight only if the
+    // previous photo was tapped straight.
     const known = p.w && p.h;
     setAspect(known ? p.w / p.h : 1.5);
     vFrame.style.setProperty('--tilt', tiltFor(p.id) + 'deg');
@@ -897,6 +902,7 @@
     vFrame.classList.remove('straight', 'dragging', 'leaving');
     resetZoom(false);
     zoom.fullFor = null;
+    if (keepStraight) straighten(); // measures the frame at its new shape
     if (enterFrom) vFrame.style.setProperty('--dx', enterFrom + 'px');
     else vFrame.style.removeProperty('--dx');
     void vFrame.offsetWidth;
@@ -1041,8 +1047,9 @@
       return;
     }
     lastTap = null;
-    if (vFrame.classList.contains('straight')) vFrame.classList.remove('straight');
-    else straighten();
+    keepStraight = !vFrame.classList.contains('straight');
+    if (keepStraight) straighten();
+    else vFrame.classList.remove('straight');
   });
 
   // Touch: one finger swipes between photos (or moves the photo when zoomed),
