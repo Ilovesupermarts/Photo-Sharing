@@ -28,6 +28,9 @@
   const OUTRO = 0.9;   // screens of scrolling to fade into the site
   const reduceMotion = window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches;
 
+  // Pan direction per photo (x, y), cycled.
+  const PANS = [[-1, 0.4], [1, -0.5], [-0.6, -1], [0.8, 0.8], [1, 0.2], [-0.4, 1]];
+
   const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
   const ramp = (v, a, b) => clamp((v - a) / (b - a), 0, 1);
   const ease = t => t * t * (3 - 2 * t);
@@ -146,14 +149,19 @@
     }
     const n = slides.length;
     const f = scenes > 1 ? g * (n - 1) / (scenes - 1) : story * Math.max(n - 1, 0);
-    const zf = story * Math.max(n - 1, 0);      // steady clock for the slow zoom
     slides.forEach((el, i) => {
       const op = i === 0 ? 1 : clamp(f - (i - 1), 0, 1);
-      const life = ramp(zf, i - 1, i + 1);
-      const scale = reduceMotion ? 1 : 1.16 - 0.14 * life + 0.06 * outro;
-      const shift = reduceMotion ? 0 : (0.5 - life) * 4;
+      // Ken Burns: over the time each photo is on screen it zooms out and pans
+      // across, each photo in a different direction, so the scroll always moves it.
+      const [a, b] = photoWindow(i, n, storyLen);
+      const life = ramp(sc, a, b);
+      const scale = reduceMotion ? 1 : 1.32 - 0.24 * life + 0.05 * outro;
+      const room = (scale - 1) / 2 * 0.9 * 100;   // % we can pan without showing an edge
+      const d = PANS[i % PANS.length];
+      const k = reduceMotion ? 0 : (life - 0.5) * 2;
+      const tx = d[0] * k * room, ty = d[1] * k * room;
       el.style.opacity = op.toFixed(3);
-      el.style.transform = 'translate3d(0,' + shift.toFixed(2) + '%,0) scale(' + scale.toFixed(4) + ')';
+      el.style.transform = 'translate3d(' + tx.toFixed(2) + '%,' + ty.toFixed(2) + '%,0) scale(' + scale.toFixed(4) + ')';
       el.style.visibility = op > 0 ? 'visible' : 'hidden';
     });
 
@@ -188,6 +196,17 @@
 
     root.style.opacity = (1 - outro).toFixed(3);
     if (outro >= 0.995) finish();
+  }
+
+  // Screens during which photo i is on screen (from its fade-in to the end of the next fade).
+  function photoWindow(i, n, storyLen) {
+    if (n === scenes) {
+      const a = i === 0 ? 0 : i * SCENE - XF_END - XF;
+      const b = i === n - 1 ? storyLen + OUTRO : (i + 1) * SCENE - XF_END;
+      return [a, b];
+    }
+    const step = storyLen / Math.max(n - 1, 1);
+    return [Math.max(0, (i - 0.6) * step), i === n - 1 ? storyLen + OUTRO : (i + 0.6) * step];
   }
 
   function onScroll() {
