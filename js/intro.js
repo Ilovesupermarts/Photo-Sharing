@@ -20,7 +20,11 @@
   // No intro when turned off, when opening a shared photo link, or with ?nointro.
   if (CFG.intro === false || params.has('nointro') || /^#p=/.test(location.hash)) return;
 
-  const SEG = 1.25;    // screens of scrolling per scene (title, then each sentence)
+  const SEG = 1.25;    // screens of scrolling for each scene's text (title, then each sentence)
+  const HOLD = 1.4;    // extra screens per scene where the photo lingers with no text over it
+  const SCENE = SEG + HOLD;
+  const XF = 0.55;     // screens a photo cross-fade takes, at the end of each hold
+  const XF_END = 0.15; // the cross-fade finishes this many screens before the next scene starts
   const OUTRO = 0.9;   // screens of scrolling to fade into the site
   const reduceMotion = window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches;
 
@@ -119,26 +123,33 @@
 
   function layout() {
     vh = window.innerHeight;
-    track.style.height = Math.round((scenes * SEG + OUTRO) * vh + vh) + 'px';
+    track.style.height = Math.round((scenes * SCENE + OUTRO) * vh + vh) + 'px';
   }
 
   function render() {
     ticking = false;
     if (done) return;
     const y = root.scrollTop;
-    const segPx = SEG * vh;
-    const storyPx = scenes * segPx;
-    const story = clamp(y / storyPx, 0, 1);   // 0..1 through the story
-    const T = y / segPx;                       // scene clock
-    const outro = ramp(y, storyPx, storyPx + OUTRO * vh);
+    const sc = y / vh;                          // screens scrolled
+    const storyLen = scenes * SCENE;
+    const story = clamp(sc / storyLen, 0, 1);   // 0..1 through the story
+    const outro = ramp(sc, storyLen, storyLen + OUTRO);
+    // Local text clock for scene k: 0..1 while its text is on screen, then the photo holds.
+    const textClock = k => (sc - k * SCENE) / SEG;
 
-    // Photos: cross-fade through the whole story, each slowly zooming.
+    // Photos change only near scene boundaries, after the text has scrolled away,
+    // so each photo is seen clean for a while. g counts finished boundaries (eased).
+    let g = 0;
+    for (let b = 1; b < scenes; b++) {
+      const end = b * SCENE - XF_END;
+      g += ease(ramp(sc, end - XF, end));
+    }
     const n = slides.length;
-    const f = story * Math.max(n - 1, 0);
-    const w = 0.35;
+    const f = scenes > 1 ? g * (n - 1) / (scenes - 1) : story * Math.max(n - 1, 0);
+    const zf = story * Math.max(n - 1, 0);      // steady clock for the slow zoom
     slides.forEach((el, i) => {
-      const op = i === 0 ? 1 : ease(ramp(f, i - w, i));
-      const life = ramp(f, i - 1, i + 1);
+      const op = i === 0 ? 1 : clamp(f - (i - 1), 0, 1);
+      const life = ramp(zf, i - 1, i + 1);
       const scale = reduceMotion ? 1 : 1.16 - 0.14 * life + 0.06 * outro;
       const shift = reduceMotion ? 0 : (0.5 - life) * 4;
       el.style.opacity = op.toFixed(3);
@@ -147,7 +158,7 @@
     });
 
     // Title: rises, spreads and blurs away during the first scene.
-    const tOut = ease(ramp(T, 0.35, 0.95));
+    const tOut = ease(ramp(textClock(0), 0.35, 0.95));
     titleWrap.style.opacity = (1 - tOut).toFixed(3);
     titleWrap.style.transform = 'translate3d(0,' + (-tOut * 18).toFixed(2) + 'vh,0) scale(' + (1 + tOut * 0.08).toFixed(4) + ')';
     titleWrap.style.filter = tOut > 0.01 ? 'blur(' + (tOut * 8).toFixed(1) + 'px)' : '';
@@ -155,7 +166,7 @@
 
     // Story lines: one per scene, words light up as you scroll.
     lines.forEach((ln, k) => {
-      const u = T - (k + 1);
+      const u = textClock(k + 1);
       const inn = ease(ramp(u, -0.25, 0.05));
       const out = ease(ramp(u, 0.82, 1.02));
       const op = inn * (1 - out);
@@ -171,8 +182,8 @@
       });
     });
 
-    hint.style.opacity = (1 - ramp(T, 0.05, 0.3)).toFixed(3);
-    enterBtn.classList.toggle('show', T > scenes - 0.45);
+    hint.style.opacity = (1 - ramp(textClock(0), 0.05, 0.3)).toFixed(3);
+    enterBtn.classList.toggle('show', textClock(scenes - 1) > 0.55);
     bar.style.transform = 'scaleX(' + story.toFixed(4) + ')';
 
     root.style.opacity = (1 - outro).toFixed(3);
