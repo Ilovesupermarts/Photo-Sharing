@@ -76,6 +76,14 @@
   // Formatting
   // ------------------------------------------------------------------
 
+  /** For "English 日本語" names, keeps each half whole so a long name breaks
+   *  between them: "Komagane Farms" / "駒ヶ根ファームス", never a lone "ス". */
+  function keepJpTogether(s) {
+    const m = /^(.*?[^\s\u3000-\u30ff\u3400-\u9fff\uf900-\ufaff\uff00-\uffef])\s+([\u3000-\u30ff\u3400-\u9fff\uf900-\ufaff\uff00-\uffef].*)$/.exec(s);
+    if (!m) return esc(s);
+    return '<span class="nb">' + esc(m[1]) + '</span> <span class="nb">' + esc(m[2]) + '</span>';
+  }
+
   function esc(s) {
     return String(s == null ? '' : s).replace(/[&<>"']/g, c => (
       { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -786,7 +794,7 @@
 
     // Text
     const d = parseLocal(p.takenAt);
-    $('.v-place').textContent = p.place || (p.lat != null ? 'Unnamed place' : 'Location unknown');
+    $('.v-place').innerHTML = keepJpTogether(p.place || (p.lat != null ? 'Unnamed place' : 'Location unknown'));
     const when = d ? fmtFull.format(d) + ', ' + fmtTime.format(d) : 'Date unknown';
     const region = p.region && p.region !== p.place ? p.region : '';
     $('.v-meta').textContent = region ? region + ' · ' + when : when;
