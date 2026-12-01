@@ -241,16 +241,13 @@ body.mode-map .leaflet-bottom .leaflet-control-attribution { margin-bottom: 0; }
 .leaflet-bar a:hover, .leaflet-bar a:focus { background: rgba(40, 35, 30, 0.9); color: var(--text); }
 .leaflet-bar a.leaflet-disabled { background: var(--glass); color: var(--text-3); }
 
-/* ---------- Day pills ---------- */
+/* ---------- Day picker ---------- */
 
 .days {
   display: flex;
-  gap: 6px;
-  overflow-x: auto;
-  scrollbar-width: none;
+  justify-content: center;
   padding: 8px 10px;
 }
-.days::-webkit-scrollbar { display: none; }
 .days:empty { display: none; }
 
 .days-gallery {
@@ -258,7 +255,7 @@ body.mode-map .leaflet-bottom .leaflet-control-attribution { margin-bottom: 0; }
   top: 0;
   z-index: 5;
   background: linear-gradient(var(--bg) 70%, rgba(18, 16, 14, 0));
-  padding: 10px 12px 12px;
+  padding: 8px 12px 12px;
 }
 
 .days-map {
@@ -266,48 +263,120 @@ body.mode-map .leaflet-bottom .leaflet-control-attribution { margin-bottom: 0; }
   left: 0; right: 0;
   top: calc(52px + var(--safe-t));
   z-index: 500;
+  pointer-events: none;
 }
+.days-map .day-nav { pointer-events: auto; }
 body:not(.mode-map) .days-map { display: none; }
 
-.day-pick {
-  position: relative;
-  display: inline-block;
+/* < [ Day 1 - 14th Nov 2026 v ] >  — no borders */
+.day-nav {
+  display: flex;
+  align-items: center;
+  gap: 2px;
   max-width: 100%;
+  border-radius: var(--radius-pill);
 }
-.day-pick::after {
-  content: "";
-  position: absolute;
-  right: 14px;
-  top: 50%;
-  width: 8px;
-  height: 8px;
-  margin-top: -6px;
-  border-right: 2px solid currentColor;
-  border-bottom: 2px solid currentColor;
-  transform: rotate(45deg);
-  pointer-events: none;
+.days-map .day-nav {
+  background: var(--glass);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  box-shadow: var(--shadow);
+}
+
+.day-step {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 40px; height: 40px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: none;
   color: var(--accent);
+  cursor: pointer;
 }
-.day-select {
-  appearance: none;
-  -webkit-appearance: none;
+.day-step svg {
+  width: 22px; height: 22px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.day-step:active:not(:disabled) { background: rgba(244, 239, 230, 0.08); }
+.day-step:disabled { color: var(--text-3); opacity: 0.4; cursor: default; }
+
+.day-pick { position: relative; min-width: 0; }
+.day-toggle {
+  display: flex;
+  align-items: center;
+  gap: 10px;
   max-width: 100%;
+  padding: 8px 10px;
+  border: 0;
+  background: none;
+  color: var(--text);
   font-family: var(--serif);
   font-size: 16px;
   font-weight: 400;
   letter-spacing: 0.01em;
-  padding: 7px 36px 7px 14px;
-  border-radius: var(--radius-pill);
-  border: 1px solid var(--hairline);
-  background: var(--glass);
-  color: var(--text);
   cursor: pointer;
 }
-.day-select option { font-family: var(--font); background: var(--bg-2); color: var(--text); }
-.days-map .day-select {
-  box-shadow: var(--shadow);
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
+.day-current { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.day-toggle i {
+  flex: none;
+  width: 7px; height: 7px;
+  margin-top: -4px;
+  border-right: 1.8px solid var(--accent);
+  border-bottom: 1.8px solid var(--accent);
+  transform: rotate(45deg);
+  transition: transform 0.2s ease, margin 0.2s ease;
+}
+.day-pick.is-open .day-toggle i { transform: rotate(225deg); margin-top: 4px; }
+
+/* The menu drops down from the box, centred under it. */
+.day-menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 20;
+  min-width: max(100%, 230px);
+  max-height: min(52vh, 360px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 6px;
+  border-radius: 14px;
+  background: rgba(27, 24, 21, 0.94);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.5);
+  animation: day-drop 0.16s ease-out;
+}
+@keyframes day-drop { from { opacity: 0; transform: translate(-50%, -6px); } }
+.day-opt {
+  display: block;
+  width: 100%;
+  padding: 10px 14px;
+  border: 0;
+  border-radius: 9px;
+  background: none;
+  color: var(--text);
+  font-family: var(--serif);
+  font-size: 15px;
+  text-align: center;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.day-opt:hover, .day-opt:focus-visible { background: rgba(244, 239, 230, 0.07); outline: none; }
+.day-opt[aria-selected="true"] { color: var(--accent); background: rgba(224, 159, 90, 0.12); }
+.day-opt[data-value="all"] { margin-top: 4px; position: relative; }
+.day-opt[data-value="all"]::before {
+  content: "";
+  position: absolute;
+  left: 14px; right: 14px; top: -3px;
+  height: 1px;
+  background: var(--hairline);
 }
 
 .sr-only {

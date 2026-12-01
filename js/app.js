@@ -325,32 +325,113 @@
       fmtMonth.format(d) + ' ' + d.getUTCFullYear();
   }
 
+  // Day picker: < [Day 1 - 14th Nov 2026 v] >. The menu drops down from the
+  // box (not the phone's pop-up list), "All days" is its last option, and the
+  // arrows step through the menu in the same order.
+  let dayOptions = []; // [{ value, label }]
+
   function renderDays() {
     const dates = Array.from(new Set(state.photos.map(p => p.date).filter(Boolean))).sort();
     const undated = state.photos.filter(p => !p.date).length;
-    // Always shown, so it's clear when photos have no capture date.
+    dayOptions = dates.map(d => ({ value: d, label: dayLabel(d) }));
+    // Always offered, so it's clear when photos have no capture date.
+    if (undated) dayOptions.push({ value: 'none', label: 'Date unknown (' + undated + ')' });
+    dayOptions.push({ value: 'all', label: 'All days' });
+
+    const arrow = (cls, label, d) =>
+      '<button type="button" class="day-step ' + cls + '" aria-label="' + label + '">' +
+      '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="' + d + '"/></svg></button>';
     const html = !state.photos.length ? '' :
-      '<label class="day-pick"><span class="sr-only">Choose a day</span><select class="day-select">' +
-      '<option value="all">All days</option>' +
-      dates.map(d => '<option value="' + esc(d) + '">' + esc(dayLabel(d)) + '</option>').join('') +
-      (undated ? '<option value="none">Date unknown (' + undated + ')</option>' : '') +
-      '</select></label>';
+      '<div class="day-nav">' +
+      arrow('day-prev', 'Previous day', 'M14.5 6 8.5 12l6 6') +
+      '<div class="day-pick">' +
+      '<button type="button" class="day-toggle" aria-haspopup="listbox" aria-expanded="false">' +
+      '<span class="day-current"></span><i aria-hidden="true"></i></button>' +
+      '<div class="day-menu" role="listbox" aria-label="Choose a day" hidden>' +
+      dayOptions.map(o => '<button type="button" role="option" class="day-opt" data-value="' +
+        esc(o.value) + '">' + esc(o.label) + '</button>').join('') +
+      '</div></div>' +
+      arrow('day-next', 'Next day', 'M9.5 6l6 6-6 6') +
+      '</div>';
     $$('.days').forEach(el => { el.innerHTML = html; });
     updateDayPills();
   }
 
+  function dayIndex() { return dayOptions.findIndex(o => o.value === state.day); }
+
   function updateDayPills() {
-    $$('.day-select').forEach(sel => { sel.value = state.day; });
+    const i = dayIndex();
+    const label = i >= 0 ? dayOptions[i].label : '';
+    $$('.day-current').forEach(el => { el.textContent = label; });
+    $$('.day-opt').forEach(el => el.setAttribute('aria-selected', String(el.dataset.value === state.day)));
+    $$('.day-prev').forEach(b => { b.disabled = i <= 0; });
+    $$('.day-next').forEach(b => { b.disabled = i < 0 || i >= dayOptions.length - 1; });
   }
 
-  document.addEventListener('change', e => {
-    const sel = e.target.closest('.day-select');
-    if (!sel) return;
-    state.day = sel.value;
+  function setDay(value) {
+    closeDayMenus();
+    if (value === state.day) return;
+    state.day = value;
     updateDayPills();
     filter();
     $('#gallery-pane').scrollTop = 0;
+  }
+
+  function closeDayMenus(except) {
+    $$('.day-pick').forEach(pick => {
+      if (pick === except) return;
+      pick.querySelector('.day-menu').hidden = true;
+      pick.querySelector('.day-toggle').setAttribute('aria-expanded', 'false');
+      pick.classList.remove('is-open');
+    });
+  }
+
+  function openDayMenu(pick) {
+    closeDayMenus(pick);
+    const menu = pick.querySelector('.day-menu');
+    menu.hidden = false;
+    pick.classList.add('is-open');
+    pick.querySelector('.day-toggle').setAttribute('aria-expanded', 'true');
+    const cur = menu.querySelector('[aria-selected="true"]') || menu.firstElementChild;
+    if (cur) {
+      menu.scrollTop = cur.offsetTop - (menu.clientHeight - cur.offsetHeight) / 2;
+      cur.focus({ preventScroll: true });
+    }
+  }
+
+  document.addEventListener('click', e => {
+    const opt = e.target.closest('.day-opt');
+    if (opt) { setDay(opt.dataset.value); return; }
+    const toggle = e.target.closest('.day-toggle');
+    if (toggle) {
+      const pick = toggle.closest('.day-pick');
+      if (pick.classList.contains('is-open')) closeDayMenus(); else openDayMenu(pick);
+      return;
+    }
+    const step = e.target.closest('.day-step');
+    if (step) {
+      const i = dayIndex() + (step.classList.contains('day-next') ? 1 : -1);
+      if (dayOptions[i]) setDay(dayOptions[i].value);
+      return;
+    }
+    if (!e.target.closest('.day-menu')) closeDayMenus();
   });
+
+  // Inside the open menu: Escape closes it, up/down arrows move between days.
+  document.addEventListener('keydown', e => {
+    const menu = e.target.closest && e.target.closest('.day-menu');
+    if (!menu) return;
+    if (e.key === 'Escape') {
+      e.stopPropagation();
+      const pick = menu.closest('.day-pick');
+      closeDayMenus();
+      pick.querySelector('.day-toggle').focus();
+    } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      const sib = e.key === 'ArrowDown' ? e.target.nextElementSibling : e.target.previousElementSibling;
+      if (sib) sib.focus();
+    }
+  }, true);
 
   function filter() {
     state.list = state.day === 'all' ? state.photos.slice()
