@@ -551,15 +551,25 @@ body.viewer-open #modes { display: none; }
 .v-icon:focus { outline: none; }
 .v-icon:focus-visible { outline: 1.5px solid rgba(255, 255, 255, 0.7); outline-offset: -4px; border-radius: 10px; }
 
-/* Layer 2: top bar */
+/* Layer 2: glass toolbar. It floats over the photo like the details card,
+   so the photo is centred on the whole screen and the part under the bar
+   shows through blurred. */
 .v-top {
-  position: relative;
-  z-index: 2;
-  flex-shrink: 0;
+  position: absolute;
+  z-index: 4;
+  top: calc(10px + var(--safe-t));
+  left: calc(14px + var(--safe-l));
+  right: calc(14px + var(--safe-r));
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: calc(4px + var(--safe-t)) calc(6px + var(--safe-r)) 4px calc(18px + var(--safe-l));
+  padding: 2px 4px 2px 16px;
+  background: rgba(22, 19, 16, 0.5);
+  -webkit-backdrop-filter: blur(16px) saturate(1.2);
+  backdrop-filter: blur(16px) saturate(1.2);
+  border: 1px solid var(--hairline);
+  border-radius: 14px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
 }
 .v-count {
   font-size: 0.85rem;
@@ -567,11 +577,11 @@ body.viewer-open #modes { display: none; }
   font-variant-numeric: tabular-nums;
 }
 .v-top-actions { display: flex; align-items: center; gap: 2px; }
-.v-top .v-icon { filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.45)); }
-.v-count { text-shadow: 0 1px 2px rgba(0, 0, 0, 0.45); }
+
 .v-close svg { width: 22px; height: 22px; }
 
-/* Layer 3: photo stage. The frame is sized from the photo's own aspect
+/* Layer 3: photo stage, the full screen height so the photo sits with equal
+   space above and below, tilted or straight. The frame is sized from the photo's own aspect
    ratio (--ar) against the stage's size, so it never letterboxes and never
    changes size when the sharper copy arrives. */
 .v-stage {
